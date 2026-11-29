@@ -11,6 +11,10 @@ dependencies = [
     "opentelemetry-api",
     "opentelemetry-exporter-otlp-proto-grpc",
     "opentelemetry-instrumentation-fastapi",
+    "polars>=2.2.0",
+    "lightgbm>=4.7.0",
+    "numpy>=2.5.5",
+    "holidays>=0.109",
 ]
 
 [project.optional-dependencies]
