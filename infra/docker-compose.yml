@@ -7,7 +7,8 @@ x-logging: &logging
     max-file: '3'
 
 # Shared by every Airflow container. Connections are defined here, not in the Airflow DB:
-# pociag_postgres (curated database) and pociag_plk (PLK Open Data API base URL + key).
+# pociag_postgres (curated database), pociag_plk (PLK Open Data API base URL + key) and
+# pociag_weather (Open-Meteo, no key).
 x-airflow-env: &airflow-env
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/airflow
   AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -19,6 +20,7 @@ x-airflow-env: &airflow-env
   AIRFLOW__API__AUTH_BACKENDS: airflow.api.auth.backend.session,airflow.api.auth.backend.basic_auth
   AIRFLOW_CONN_POCIAG_POSTGRES: '{"conn_type": "postgres", "host": "postgres", "port": 5432, "login": "pociag", "password": "${POSTGRES_PASSWORD}", "schema": "pociag"}'
   AIRFLOW_CONN_POCIAG_PLK: '{"conn_type": "http", "host": "${PLK_BASE_URL:?Set PLK_BASE_URL in infra/.env}", "password": "${PLK_API_KEY:?Set PLK_API_KEY in infra/.env}"}'
+  AIRFLOW_CONN_POCIAG_WEATHER: '{"conn_type": "http", "host": "https://api.open-meteo.com"}'
   OTEL_EXPORTER_OTLP_ENDPOINT: otel-collector:4317
 
 services:

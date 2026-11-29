@@ -111,3 +111,23 @@ class OperationBatch:
 class DisruptionBatch:
     stations: list[Station] = field(default_factory=list)
     disruptions: list[Disruption] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
+class WeatherDay:
+    """Weather of one date for the whole country (weather_daily, 004)."""
+
+    day: date
+    temp_min_mean: float
+    temp_min_lowest: float
+    temp_max_mean: float
+    temp_max_highest: float
+    precip_mean: float
+    precip_max: float
+    rain_mean: float
+    snow_mean: float
+    snow_max: float
+    humidity_mean: float
+    wind_gust_max: float
+    wet_city_share: float
+    is_forecast: bool

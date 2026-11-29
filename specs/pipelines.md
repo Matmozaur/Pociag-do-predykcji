@@ -1,14 +1,15 @@
 # Pipelines
 
 Airflow DAGs in `airflow/dags/`, logic in `airflow/plugins/pociag_processing/`. Every sync is
-idempotent and writes one PLK response (or one day) per transaction. Schedules are cron in
+idempotent and writes one upstream response (or one day) per transaction. Schedules are cron in
 Europe/Warsaw; `catchup=False`, `max_active_runs=1`.
 
-| DAG | Schedule | PLK request(s) | Writes |
+| DAG | Schedule | Request(s), PLK unless noted | Writes |
 |---|---|---|---|
 | `sync_schedules` | `30 2 * * *` | task `stations`: `/dictionaries/stations`, `/dictionaries/cities`; task `schedules`: `/schedules?dateFrom=D&dateTo=D` for today … today+7 | `stations` (+ city, packaged coordinates); `trains` upsert (operating dates merged), `schedule_stops` replaced per train |
 | `sync_operations` | `*/10 * * * *` | `/operations?withPlanned=true`, all pages | `operations` upsert (`updated_at` = seen in this snapshot), `operation_stops` upsert (unchanged rows skipped), stops a run no longer lists deleted |
 | `sync_disruptions` | `*/15 * * * *` | `/disruptions?dateFrom=today&dateTo=today+1` | `disruptions` replaced; `disruption_history` gets every state not seen before (a known one only has `last_seen_at` extended) |
+| `sync_weather` | `15 */6 * * *` | Open-Meteo `/v1/forecast`: daily values for 16 voivodeship capitals, from 35 days back to 15 days ahead | `weather_daily` upsert, one row per date for the whole country |
 
 ## PLK data rules (`transform.py`)
 
@@ -34,7 +35,20 @@ Europe/Warsaw; `catchup=False`, `max_active_runs=1`.
   dates are the min/max operating date of its affected trains; a message that is only a type
   code is replaced by that type's description.
 
+## Weather data rules (`weather.py`)
+
+- Source: Open-Meteo (https://open-meteo.com), CC BY 4.0, no key. The free tier is for
+  non-commercial use.
+- One request returns every city. A city/date with a missing value is dropped; a date is written
+  only when all 16 cities have it, so country values are always comparable.
+- Country values: mean and extreme of the daily min/max temperature, mean and max precipitation and
+  snowfall, mean rain and humidity, strongest wind gust, share of cities with at least 1 mm.
+- `is_forecast` is true for today and later (Europe/Warsaw). A date is rewritten by every sync that
+  covers it, so a forecast is replaced by the later value; a past value is never replaced by a
+  forecast.
+
 ## Connections
 
-`pociag_postgres` (curated DB) and `pociag_plk` (host = PLK base URL, password = API key),
-defined as `AIRFLOW_CONN_*` env vars in `infra/docker-compose.yml`.
+`pociag_postgres` (curated DB), `pociag_plk` (host = PLK base URL, password = API key) and
+`pociag_weather` (host = Open-Meteo base URL), defined as `AIRFLOW_CONN_*` env vars in
+`infra/docker-compose.yml`.

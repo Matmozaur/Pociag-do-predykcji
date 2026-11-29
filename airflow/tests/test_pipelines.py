@@ -14,6 +14,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from pociag_processing import pipelines
 from pociag_processing.plk import PlkClient
 from pociag_processing.repository import Repository
+from pociag_processing.weather import WeatherClient
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -121,3 +122,41 @@ def test_sync_disruptions_covers_today_and_tomorrow() -> None:
     assert plk.disruption_range == (date(2026, 10, 4), date(2026, 10, 5))
     assert summary == {"disruptions": 3}
     assert [name for name, _ in repo.calls] == ["replace_disruptions"]
+
+
+class FakeWeather:
+    def __init__(self, payload: list[dict[str, Any]]) -> None:
+        self.payload = payload
+        self.requested: tuple[date, date] | None = None
+
+    def daily(self, date_from: date, date_to: date) -> list[dict[str, Any]]:
+        self.requested = (date_from, date_to)
+        return self.payload
+
+
+def test_sync_weather_saves_past_and_forecast_days() -> None:
+    weather, repo = FakeWeather(load("weather.json")), RecordingRepository()
+
+    summary = pipelines.sync_weather(
+        date(2026, 11, 23),
+        client=cast(WeatherClient, weather),
+        repository=cast(Repository, repo),
+    )
+
+    assert weather.requested == (date(2026, 10, 19), date(2026, 12, 8))
+    assert summary == {"days": 3, "forecast_days": 1}
+    [(name, (days,))] = repo.calls
+    assert name == "save_weather" and len(days) == 3
+
+
+def test_sync_weather_fails_without_a_complete_day() -> None:
+    repo = RecordingRepository()
+
+    with pytest.raises(ValueError, match="no complete day"):
+        pipelines.sync_weather(
+            date(2026, 11, 23),
+            client=cast(WeatherClient, FakeWeather([])),
+            repository=cast(Repository, repo),
+        )
+
+    assert repo.calls == []
