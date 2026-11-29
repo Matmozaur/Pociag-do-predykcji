@@ -8,9 +8,13 @@ COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
 FROM python:3.12-slim
+# LightGBM needs the OpenMP runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 1001 --no-create-home appuser
 COPY --from=builder /app/.venv /app/.venv
-ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1
+COPY model /app/model
+ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 MODEL_DIR=/app/model
 USER 1001
 EXPOSE 8000
 CMD ["uvicorn", "--factory", "pociag_predictor.main:build_app", "--host", "0.0.0.0", "--port", "8000"]

@@ -35,8 +35,9 @@ func NewClient(baseURL string) *Client {
 }
 
 type predictRequest struct {
-	TrainID     int64 `json:"train_id"`
-	ToStationID int   `json:"to_station_id"`
+	TrainID     int64  `json:"train_id"`
+	ToStationID int    `json:"to_station_id"`
+	Date        string `json:"date"` // operating date, YYYY-MM-DD
 }
 
 type predictResponse struct {
@@ -49,7 +50,11 @@ type predictResponse struct {
 }
 
 func (c *Client) PredictDelay(ctx context.Context, req Request) (*Prediction, error) {
-	body, err := json.Marshal(predictRequest{TrainID: req.TrainID, ToStationID: req.ToStationID})
+	body, err := json.Marshal(predictRequest{
+		TrainID:     req.TrainID,
+		ToStationID: req.ToStationID,
+		Date:        req.Date.Format(time.DateOnly),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("predict delay: encode request: %w", err)
 	}

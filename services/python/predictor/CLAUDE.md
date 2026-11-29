@@ -3,20 +3,31 @@
 Internal FastAPI service called only by the Go api (`PREDICTOR_URL`). Contract:
 `specs/openapi/predictor.yml`; how the api uses it: `docs/architecture.md` (Serving).
 
-For a train (route) and a stop it returns the probability of each of the seven arrival delay
-ranges: the share of the route's confirmed, not cancelled arrivals at that stop over the last 7
-operating dates (today included, Europe/Warsaw) that fell in each. No such arrival → a fixed
-placeholder with `is_mock: true`. It only reads the curated tables; its DB session is read-only.
+For a train (route), a stop and an operating date it returns the probability of each of the seven
+arrival delay ranges, from the LightGBM model in `model/`. If the model cannot be loaded or fails:
+the share of the route's confirmed arrivals at that stop over the last 7 operating dates; an
+unknown train or stop, or no such arrival → a fixed placeholder with `is_mock: true`. It only reads
+the curated tables; its DB session is read-only.
 
 ## Layout (`src/pociag_predictor/`)
 
+- `predictor.py` — pure orchestration: timetable of the target stop, the request row, history
+  inputs, fallbacks; the `ModelInputs` protocol.
+- `features.py`, `arrivals.py` — model inputs, **also used by `research/` for training**. A change
+  here changes the model's inputs: retrain (`research/README.md`) in the same change.
+- `ml.py` — the artifact (`metadata.json`, `booster_*.txt`): encoding, prediction, calibration.
 - `model.py` — pure: `RANGES`, `range_index`, `from_history`, the placeholder.
-- `predictor.py` — the 7-day window and the Warsaw operating date; `ArrivalHistory` protocol.
-- `repository.py` — all SQL (psycopg 3 pool, parameterised, `default_transaction_read_only`).
-- `app.py` — `create_app(store, clock)`: `/healthz`, `/readyz` (DB ping), `POST /v1/predict-delay`.
+- `repository.py` — all SQL (psycopg 3 pool, parameterised, `default_transaction_read_only`,
+  3 s statement timeout, 10 min cache of carrier aggregates).
+- `app.py` — `create_app(store, clock, model)`: `/healthz`, `/readyz` (DB ping),
+  `POST /v1/predict-delay`.
 - `main.py` — `build_app()` for `uvicorn --factory`; `tracing.py` — OTLP as `pociag.predictor`.
-- `tests/` — `test_model.py`, `test_app.py` (fake store), `test_repository_integration.py` (needs
-  `POCIAG_TEST_DATABASE_URL`; recreates that DB's `public` schema).
+- `model/` (beside `src/`) — written by `research/02_delay_model.py`, committed, copied into the
+  image. Do not edit by hand.
+- `tests/` — `test_model.py`, `test_features.py`, `test_predictor.py` (loads the committed
+  artifact), `test_app.py` (fake store, `fakes.py`), `test_repository_integration.py` (needs
+  `POCIAG_TEST_DATABASE_URL`; recreates that DB's `public` schema; checks that serving and
+  training features agree).
 
 ## Commands (from repo root)
 
@@ -28,7 +39,8 @@ make predictor-lint    # ruff + mypy --strict
 ## Conventions
 
 - `from __future__ import annotations`, full annotations, `mypy --strict` clean.
-- Env: `DATABASE_DSN` (required, libpq URL), `OTEL_EXPORTER_OTLP_ENDPOINT` (optional).
+- Env: `DATABASE_DSN` (required, libpq URL), `MODEL_DIR` (set by the image; default `model/`),
+  `OTEL_EXPORTER_OTLP_ENDPOINT` (optional).
 - Keep the SQL aligned with `db/migrations/`. Never log payloads or the DSN.
 - Changing the response means changing `specs/openapi/predictor.yml` and the Go client
   (`services/go/api/internal/prediction/client.go`, which validates it) first.
