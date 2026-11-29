@@ -21,10 +21,10 @@ PLK API → Airflow (pociag_processing plugin) → PostgreSQL → api (Go) → f
 | Component | Path | Role |
 |-----------|------|------|
 | pociag_processing | `airflow/plugins/pociag_processing` | Fetches PLK, transforms, upserts curated tables. Runs inside Airflow tasks |
-| DAGs | `airflow/dags` | `sync_schedules` (daily), `sync_operations` (10 min), `sync_disruptions` (15 min) |
-| schema | `db/migrations` | `stations`, `trains`, `schedule_stops`, `operations`, `operation_stops`, `disruptions` |
+| DAGs | `airflow/dags` | `sync_schedules` (daily), `sync_operations` (10 min), `sync_disruptions` (15 min), `sync_weather` (6 h) |
+| schema | `db/migrations` | `stations`, `trains`, `schedule_stops`, `operations`, `operation_stops`, `disruptions`, `weather_daily` |
 | api | `services/go/api` | Read-only JSON API shaped for the frontend |
-| predictor | `services/python/predictor` | Internal FastAPI service: delay distribution per route and stop from the last 7 days of arrivals. Called by the api only; reads PostgreSQL read-only |
+| predictor | `services/python/predictor` | Internal FastAPI service: delay distribution per route and stop from a LightGBM model (trained in `research/`), with the last 7 days of arrivals as fallback. Called by the api only; reads PostgreSQL read-only |
 | frontend | `services/frontend` | Next.js 15; talks only to the api (`/bff/*` proxy) |
 
 Airflow is the only writer; the api and the predictor only read. They depend on the same tables, so a

@@ -1,14 +1,14 @@
 # Architecture
 
 ```
-PLK Open Data API (X-API-Key)
+PLK Open Data API (X-API-Key), Open-Meteo (weather)
    │  Airflow 2.10 DAGs → pociag_processing (plk → transform → repository)
    ▼
 PostgreSQL 16 "pociag" (db/migrations)
    │  api (Go): handler → service → repository, position model
    │      │ POST /v1/predict-delay
    │      ▼
-   │  predictor (Python): delay distribution from the route's recent arrivals
+   │  predictor (Python): delay distribution from a trained model
    ▼
 frontend (Next.js server): serves the bundle, rewrites /bff/* → api
    ▲
@@ -25,14 +25,14 @@ instance (`infra/docker-compose.prod.yml`, behind Caddy), deployed by CI on ever
 
 | Component | Responsibility | Contract |
 |---|---|---|
-| `airflow/dags` | Three thin TaskFlow DAGs; each task calls one `pociag_processing.pipelines.sync_*` | [specs/pipelines.md](../specs/pipelines.md) |
-| `airflow/plugins/pociag_processing` | Fetch PLK, normalise, write. `plk.py` (HTTP), `transform.py` (pure payload → `models.py` rows; all PLK quirks), `repository.py` (all SQL), `pipelines.py` (entrypoints), `tracing.py`, `data/station_coordinates.json` | [specs/pipelines.md](../specs/pipelines.md) |
-| `db/migrations` | The schema below (golang-migrate) | `001_init.up.sql`, `002_disruption_id_bigint.up.sql`, `003_delay_history.up.sql` |
+| `airflow/dags` | Four thin TaskFlow DAGs; each task calls one `pociag_processing.pipelines.sync_*` | [specs/pipelines.md](../specs/pipelines.md) |
+| `airflow/plugins/pociag_processing` | Fetch PLK, normalise, write. `plk.py` (HTTP), `weather.py` (Open-Meteo client and country aggregation), `transform.py` (pure payload → `models.py` rows; all PLK quirks), `repository.py` (all SQL), `pipelines.py` (entrypoints), `tracing.py`, `data/station_coordinates.json` | [specs/pipelines.md](../specs/pipelines.md) |
+| `db/migrations` | The schema below (golang-migrate) | `001_init.up.sql`, `002_disruption_id_bigint.up.sql`, `003_delay_history.up.sql`, `004_weather_daily.up.sql` |
 | `services/go/api` | Frontend-shaped read API: `handler` (HTTP) → `service` (builds views, pure) → `repository` (pgx SQL); `position` is the train-position model | [specs/openapi/api.yml](../specs/openapi/api.yml) |
-| `services/python/predictor` | Delay predictor (FastAPI): `model` (pure ranges and shares), `predictor` (7-day window), `repository` (read-only SQL), `app` (HTTP), `tracing`. Called by the api only | [specs/openapi/predictor.yml](../specs/openapi/predictor.yml) |
+| `services/python/predictor` | Delay predictor (FastAPI): `predictor` (inputs, fallbacks), `features` + `arrivals` (shared with `research/`), `ml` (the artifact in `model/`), `model` (ranges, history shares), `repository` (read-only SQL), `app` (HTTP), `tracing`. Called by the api only | [specs/openapi/predictor.yml](../specs/openapi/predictor.yml) |
 | `services/frontend` | Next.js 15 UI, rendered in the browser; all data from the api | `src/lib/api.ts` (hand-written types with `api.yml` field names) |
 | `infra/` | Compose stack, OTel Collector, Prometheus, Grafana | `infra/docker-compose.yml` |
-| `research/` | Exploratory notebooks (marimo); not part of the runtime | — |
+| `research/` | Notebooks (marimo) that build the dataset and train the predictor's model; not part of the runtime | [research/README.md](../research/README.md) |
 
 ## Ingestion (Airflow)
 
@@ -41,6 +41,7 @@ instance (`infra/docker-compose.prod.yml`, behind Caddy), deployed by CI on ever
 | `sync_schedules` | `30 2 * * *` | `stations` >> `schedules` (today … today+7) | 2 × 10 min / none |
 | `sync_operations` | `*/10 * * * *` | `operations` | 0 / 9 min |
 | `sync_disruptions` | `*/15 * * * *` | `disruptions` (today, tomorrow), `disruption_history` | 1 × 2 min / 14 min |
+| `sync_weather` | `15 */6 * * *` | `weather` (35 days back, 15 ahead) → `weather_daily` | 2 × 10 min / none |
 
 All DAGs: `catchup=False`, `max_active_runs=1`, start unpaused. Requests and written tables per
 DAG are in `specs/pipelines.md`.
@@ -91,6 +92,7 @@ operation_stops ──► stop_delays, run_delays (views over operations + opera
 | `operations` | A train's run on an operating date and its status | surrogate id; unique (train, date) |
 | `operation_stops` | Planned vs actual arrival/departure (actual = PLK forecast until `is_confirmed`), delays in minutes, cancelled | (operation, seq); seq = PLK `actualSequenceNumber` |
 | `disruptions` | Disruptions for today and tomorrow; dates = min/max affected operating date; `affected_trains` = number of distinct affected runs (the runs themselves are not stored) | PLK id (`BIGINT`: PLK ids are int64 and exceed the INTEGER range), unique only within one response |
+| `weather_daily` | Daily weather for the whole country (16 voivodeship capitals); today and later are forecasts | date |
 | `disruption_history` | Every distinct state a disruption has had (type, stations, message, dates, `affected_trains`), with `first_seen_at` / `last_seen_at`; written with each disruptions sync, never deleted | surrogate id; unique over all content columns (NULLs equal) |
 
 Child rows cascade on delete of their train / operation.
@@ -119,7 +121,7 @@ is early; PLK omits the minutes of an on-time stop, which counts as 0):
 Limits: PLK serves only the current snapshot, so a day with no successful `sync_operations` runs
 is lost for good (the stack was not running roughly 13–21 Oct and 9–18 Nov 2026, which left gaps), and runs seen only
 before they finished stay partial. Only the latest values are stored, not how a forecast evolved
-during the run, and there is no weather data.
+during the run. Weather is stored from `004_weather_daily` on (35 days back at the first sync).
 
 - **Status** — `S` not started, `P` in progress, `C` completed, `X` cancelled, `Q` partly
   cancelled (api: `not_started` … `partial_cancelled`). Other PLK statuses are skipped.
@@ -129,7 +131,8 @@ during the run, and there is no weather data.
 - **Indexes** — `pg_trgm` GIN on `stations.name` (station search), GIN on
   `trains.operating_dates` (schedule search by date), `schedule_stops(station_id)`,
   `operations(operating_date, status)`, `operations(updated_at)`,
-  `operation_stops(station_id, COALESCE(planned_departure, planned_arrival))` (station board).
+  `operation_stops(station_id, COALESCE(planned_departure, planned_arrival))` (station board),
+  `trains(carrier_code, number)` (predictor: a train's history).
 - **Retention** — none. Operations accumulate as history (the latest PLK state per run); only
   `disruptions` and per-train `schedule_stops` are ever deleted.
 
@@ -165,12 +168,21 @@ during the run, and there is no weather data.
   at a chosen stop falling in each of seven ranges (`0-5` … `120+` min) for a run up to 14 days
   ahead. The service validates the run and journey and calls a `prediction.Predictor`, which is
   `prediction.Client`: `POST /v1/predict-delay` to the predictor service (5 s timeout), whose answer
-  must cover the seven ranges in order and sum to 1. The predictor returns, per range, the share of
-  the route's confirmed, not cancelled arrivals at the destination stop over the last 7 operating
-  dates (today included, Europe/Warsaw) that fell in it (`model_version: history-7d`); a route with
-  no such arrival gets a fixed placeholder (`is_mock: true`). Without a valid answer the endpoint
-  is 503 `prediction_unavailable`. A future ML model replaces the predictor's logic behind the same
-  contract.
+  must cover the seven ranges in order and sum to 1. Without a valid answer the endpoint is 503
+  `prediction_unavailable`.
+- **Predictor** — the answer comes from a LightGBM model committed in
+  `services/python/predictor/model/` (`model_version: lgbm-<last training date>`), trained by
+  `research/02_delay_model.py`. Per request it reads the stop's timetable from the train's latest
+  run (else `schedule_stops`), 28 days of arrivals at the station and of the same carrier and
+  number, daily carrier aggregates (cached 10 min) and, if the model uses it, `weather_daily`.
+  Delays count up to yesterday; 8–14 days ahead is predicted with the 7-day horizon. The features
+  are computed by the same code as in training, except that partial collection days are included
+  and runs PLK sent without carrier and number are only named in the station history. If the model
+  cannot be loaded or fails, the share of the route's confirmed arrivals at the stop over the
+  last 7 operating dates is returned (`history-7d`); an unknown train or stop, or no such
+  arrival, gets a placeholder (`is_mock: true`). Retraining is manual: run the notebooks, commit
+  the new `model/`, deploy. The model is only slightly better than a train's own history and
+  understates the probability of long delays.
 - **Dashboard** — today's Warsaw operating date: counts by status (`in_progress` uses the 15 min
   snapshot window); on-time % and average delay are over started trains (`in_progress` +
   `completed`) with at least one confirmed stop, on-time being ≤ 5 min by maximum confirmed
@@ -273,7 +285,7 @@ api, Airflow tasks ──OTLP gRPC (insecure)──► otel-collector:4317
 
 - **Traces** — api: `otelhttp` server spans named `<METHOD> <route>` with repository child spans
   `db.<noun>.<verb>` (mostly table names; failures set the span's error status), W3C
-  TraceContext. Airflow: `<sync>.sync` › `plk.get` /
+  TraceContext. Airflow: `<sync>.sync` › `plk.get` / `weather.get` /
   `db.<table>.save|replace`. Both export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (compose
   sets it). Jaeger has no profile: it starts with the collector, which always exports traces to
   it, so every compose invocation keeps tracing working. Healthcheck
