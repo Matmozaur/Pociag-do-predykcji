@@ -3,7 +3,18 @@ name = "pociag-research"
 version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
+    "altair>=6.3.0",
+    "holidays>=0.109",
+    "lightgbm>=4.7.0",
     "marimo>=0.25.1",
+    "numpy>=2.5.4",
     "pandas>=3.0.6",
+    "pociag-predictor>=0.1.0",
     "polars>=2.0.0",
+    "psycopg[binary]>=3.3.9",
+    "scikit-learn>=1.9.1",
 ]
+
+# Feature engineering and the model code are the predictor service's own.
+[tool.uv.sources]
+pociag-predictor = { path = "../services/python/predictor", editable = true }

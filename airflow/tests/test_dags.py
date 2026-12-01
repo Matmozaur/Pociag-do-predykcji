@@ -15,7 +15,12 @@ def dagbag() -> DagBag:
 
 def test_dags_import_cleanly(dagbag: DagBag) -> None:
     assert dagbag.import_errors == {}
-    assert set(dagbag.dag_ids) == {"sync_schedules", "sync_operations", "sync_disruptions"}
+    assert set(dagbag.dag_ids) == {
+        "sync_schedules",
+        "sync_operations",
+        "sync_disruptions",
+        "sync_weather",
+    }
 
 
 @pytest.mark.parametrize(
@@ -24,6 +29,7 @@ def test_dags_import_cleanly(dagbag: DagBag) -> None:
         ("sync_schedules", "30 2 * * *", {"stations", "schedules"}),
         ("sync_operations", "*/10 * * * *", {"operations"}),
         ("sync_disruptions", "*/15 * * * *", {"disruptions"}),
+        ("sync_weather", "15 */6 * * *", {"weather"}),
     ],
 )
 def test_dag_shape(dagbag: DagBag, dag_id: str, schedule: str, tasks: set[str]) -> None:

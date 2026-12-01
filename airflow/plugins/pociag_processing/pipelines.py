@@ -1,4 +1,5 @@
-"""Sync entrypoints called by the DAG tasks: fetch from PLK, transform, write to PostgreSQL.
+"""Sync entrypoints called by the DAG tasks: fetch from PLK (weather: Open-Meteo), transform,
+write to PostgreSQL.
 
 Each returns a small summary for the task log / XCom. ``client`` and ``repository`` default to
 the real ones and are injectable for tests.
@@ -18,8 +19,13 @@ from pociag_processing.models import Station
 from pociag_processing.plk import PlkClient
 from pociag_processing.repository import Repository
 from pociag_processing.tracing import sync_span
+from pociag_processing.weather import WeatherClient, country_days
 
 logger = logging.getLogger(__name__)
+
+# The predictor looks 28 days back; the rest is slack for a stack that was switched off.
+WEATHER_DAYS_BACK = 35
+WEATHER_DAYS_AHEAD = 15  # the forecast API serves today and 15 more days
 
 
 def load_station_coordinates() -> dict[str, Any]:
@@ -85,4 +91,22 @@ def sync_disruptions(
         repository.replace_disruptions(batch)
     summary = {"disruptions": len(batch.disruptions)}
     logger.info("Disruptions synced: %s", summary)
+    return summary
+
+
+def sync_weather(
+    today: date, client: WeatherClient | None = None, repository: Repository | None = None
+) -> dict[str, int]:
+    """Country-wide daily weather, recent past and forecast."""
+    client, repository = client or WeatherClient(), repository or Repository()
+    with sync_span("weather.sync"):
+        payload = client.daily(
+            today - timedelta(days=WEATHER_DAYS_BACK), today + timedelta(days=WEATHER_DAYS_AHEAD)
+        )
+        days = country_days(payload, today)
+        if not days:
+            raise ValueError("the weather response holds no complete day")
+        repository.save_weather(days)
+    summary = {"days": len(days), "forecast_days": sum(d.is_forecast for d in days)}
+    logger.info("Weather synced: %s", summary)
     return summary

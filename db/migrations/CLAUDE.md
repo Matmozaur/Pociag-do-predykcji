@@ -5,7 +5,7 @@ and read by `services/go/api/internal/repository`. Overview: `docs/architecture.
 
 ## Rules
 
-- Pairs `NNN_description.up.sql` / `.down.sql`, zero-padded and increasing (next: `004_`).
+- Pairs `NNN_description.up.sql` / `.down.sql`, zero-padded and increasing (next: `005_`).
   `.down.sql` fully reverses `.up.sql`; keep DDL in a transaction.
 - `operations` / `operation_stops` are training data: never add a purge or retention job.
 - Index new foreign keys and the predicates the two repositories filter on.

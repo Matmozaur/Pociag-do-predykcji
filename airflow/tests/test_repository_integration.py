@@ -18,7 +18,7 @@ from unittest.mock import patch
 import psycopg2
 import pytest
 from pociag_processing import transform
-from pociag_processing.models import Station, StationCoordinates
+from pociag_processing.models import Station, StationCoordinates, WeatherDay
 from pociag_processing.repository import Repository
 
 DATABASE_URL = os.environ.get("POCIAG_TEST_DATABASE_URL")
@@ -326,3 +326,20 @@ def test_down_migration_drops_everything(db: Any) -> None:
         for migration in sorted(MIGRATIONS.glob("*.down.sql"), reverse=True):
             cur.execute(migration.read_text())
     assert query(db, "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'") == [(0,)]
+
+
+def test_save_weather_never_replaces_a_past_value_with_a_forecast(db: Any) -> None:
+    def day(on: int, temp: float, forecast: bool) -> WeatherDay:
+        values = [temp] * 12
+        return WeatherDay(date(2026, 11, on), *values, is_forecast=forecast)
+
+    repo = Repository()
+    repo.save_weather([day(20, 1.0, False), day(21, 2.0, True)])
+    repo.save_weather([day(20, 9.0, True), day(21, 3.0, False), day(22, 4.0, True)])
+    repo.save_weather([day(22, 5.0, True)])
+
+    assert query(db, "SELECT date, temp_min_mean, is_forecast FROM weather_daily ORDER BY 1") == [
+        (date(2026, 11, 20), 1.0, False),
+        (date(2026, 11, 21), 3.0, False),
+        (date(2026, 11, 22), 5.0, True),
+    ]

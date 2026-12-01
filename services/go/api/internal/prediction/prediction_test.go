@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/pociag-do-predykcji/services/go/api/internal/prediction"
 )
@@ -36,11 +38,13 @@ func predictor(t *testing.T, status int, body string) (*prediction.Client, *map[
 func TestClientPredictDelay(t *testing.T) {
 	client, got := predictor(t, http.StatusOK, validBody)
 
-	p, err := client.PredictDelay(context.Background(), prediction.Request{TrainID: 3, FromStationID: 5100, ToStationID: 4900})
+	p, err := client.PredictDelay(context.Background(), prediction.Request{
+		TrainID: 3, Date: time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC), FromStationID: 5100, ToStationID: 4900,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (map[string]any{"train_id": 3.0, "to_station_id": 4900.0}); len(*got) != 2 || (*got)["train_id"] != want["train_id"] || (*got)["to_station_id"] != want["to_station_id"] {
+	if want := (map[string]any{"train_id": 3.0, "to_station_id": 4900.0, "date": "2026-10-06"}); !maps.Equal(*got, want) {
 		t.Errorf("request body = %v, want %v", *got, want)
 	}
 	if p.Probabilities != [7]float64{0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.015625} {

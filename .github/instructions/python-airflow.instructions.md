@@ -7,17 +7,19 @@ applyTo: "airflow/**/*.py"
 
 # airflow — DAGs + pociag_processing plugin
 
-The only ingestion path: PLK Open Data API → PostgreSQL. Spec: `specs/pipelines.md`.
+The only ingestion path: PLK Open Data API (and Open-Meteo weather) → PostgreSQL. Spec: `specs/pipelines.md`.
 
 ## Layout
 
-- `dags/` — `sync_schedules.py`, `sync_operations.py`, `sync_disruptions.py`. Thin TaskFlow
-  DAGs; each task imports and calls one `pociag_processing.pipelines.sync_*` function.
+- `dags/` — `sync_schedules.py`, `sync_operations.py`, `sync_disruptions.py`,
+  `sync_weather.py`. Thin TaskFlow DAGs; each task imports and calls one `pociag_processing.pipelines.sync_*` function.
 - `plugins/pociag_processing/` (installable package `pociag-processing`):
   - `plk.py` — `PlkClient` (httpx, `pociag_plk` connection).
+  - `weather.py` — `WeatherClient` (Open-Meteo, `pociag_weather` connection) and the pure
+    country aggregation (`research/weather.py` computes the same values).
   - `transform.py` — pure PLK payload → row dataclasses (`models.py`). All PLK quirks live here.
   - `repository.py` — `Repository`, all SQL, one transaction per batch (`pociag_postgres`).
-  - `pipelines.py` — `sync_stations/schedules/operations/disruptions`; client and repository
+  - `pipelines.py` — `sync_stations/schedules/operations/disruptions/weather`; client and repository
     are injectable for tests.
   - `data/station_coordinates.json` — curated coordinates (regenerate with
     `scripts/build_station_coordinates.py`).

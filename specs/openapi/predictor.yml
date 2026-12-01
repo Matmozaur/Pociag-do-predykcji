@@ -27,11 +27,18 @@ paths:
     post:
       summary: Arrival delay distribution of a train at a stop
       description: |
-        The probability of each range is the share of the train's (route's) confirmed, not
-        cancelled arrivals at `to_station_id` over the last 7 operating dates (today included,
-        Europe/Warsaw) that fell in it; ranges are (min, max], the first also holds early and on-time
-        arrivals. When there is no such arrival the response is a fixed placeholder
-        (`is_mock: true`).
+        The probability that the arrival delay at `to_station_id` of the train's run on `date`
+        falls in each range; ranges are (min, max], the first also holds early and on-time
+        arrivals. Normally the answer comes from the trained model (`model_version: lgbm-<last
+        training date>`). It uses the timetable of the train, the calendar, delays observed up to
+        yesterday (Europe/Warsaw) and, if the model was trained with it, `weather_daily`. The model
+        is trained for 1–7 days ahead; today counts as 1 and later dates are predicted as 7
+        (an extrapolation).
+
+        Fallbacks: if no model can be loaded or it fails, the share of the train's confirmed, not
+        cancelled arrivals at the stop over the last 7 operating dates (today included) is
+        returned (`model_version: history-7d`). A train or stop that is not known, or no history in
+        that fallback, gets a fixed placeholder (`is_mock: true`).
       requestBody:
         required: true
         content:
@@ -49,10 +56,11 @@ components:
   schemas:
     PredictRequest:
       type: object
-      required: [train_id, to_station_id]
+      required: [train_id, to_station_id, date]
       properties:
         train_id: {type: integer, minimum: 1, description: trains.id (the route)}
         to_station_id: {type: integer, minimum: 1, description: Station whose arrival delay is predicted}
+        date: {type: string, format: date, description: Operating date of the run (Europe/Warsaw)}
     PredictResponse:
       type: object
       required: [buckets, model_version, is_mock]
@@ -66,5 +74,5 @@ components:
             properties:
               range: {type: string}
               probability: {type: number, minimum: 0, maximum: 1}
-        model_version: {type: string, example: history-7d}
+        model_version: {type: string, example: lgbm-2026-11-04}
         is_mock: {type: boolean, description: True for the placeholder distribution}

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import astuple
 from typing import Any
 
 from airflow.providers.postgres.hooks.postgres import PostgresHook
@@ -18,6 +19,7 @@ from pociag_processing.models import (
     Station,
     StationCoordinates,
     TrainKey,
+    WeatherDay,
 )
 from pociag_processing.tracing import get_tracer
 
@@ -150,6 +152,31 @@ ON CONFLICT (
 ) DO UPDATE SET last_seen_at = now()
 """
 
+# A later sync replaces a date, except that a forecast never replaces a past value.
+_UPSERT_WEATHER = """
+INSERT INTO weather_daily (
+    date, temp_min_mean, temp_min_lowest, temp_max_mean, temp_max_highest, precip_mean,
+    precip_max, rain_mean, snow_mean, snow_max, humidity_mean, wind_gust_max, wet_city_share,
+    is_forecast
+) VALUES %s
+ON CONFLICT (date) DO UPDATE SET
+    temp_min_mean = EXCLUDED.temp_min_mean,
+    temp_min_lowest = EXCLUDED.temp_min_lowest,
+    temp_max_mean = EXCLUDED.temp_max_mean,
+    temp_max_highest = EXCLUDED.temp_max_highest,
+    precip_mean = EXCLUDED.precip_mean,
+    precip_max = EXCLUDED.precip_max,
+    rain_mean = EXCLUDED.rain_mean,
+    snow_mean = EXCLUDED.snow_mean,
+    snow_max = EXCLUDED.snow_max,
+    humidity_mean = EXCLUDED.humidity_mean,
+    wind_gust_max = EXCLUDED.wind_gust_max,
+    wet_city_share = EXCLUDED.wet_city_share,
+    is_forecast = EXCLUDED.is_forecast,
+    updated_at = now()
+WHERE weather_daily.is_forecast OR NOT EXCLUDED.is_forecast
+"""
+
 
 class Repository:
     def __init__(self, conn_id: str = "pociag_postgres") -> None:
@@ -259,6 +286,10 @@ class Repository:
                  d.message, d.date_from, d.date_to, d.affected_trains)
                 for d in batch.disruptions
             }))
+
+    def save_weather(self, days: Sequence[WeatherDay]) -> None:
+        with self._transaction("db.weather.save") as cur:
+            _values(cur, _UPSERT_WEATHER, [astuple(d) for d in days])
 
 
 def _upsert_stations(cur: Any, stations: Iterable[Station]) -> None:
