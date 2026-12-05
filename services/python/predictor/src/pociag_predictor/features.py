@@ -242,17 +242,18 @@ def add_history_features(rows: pl.DataFrame, daily: Mapping[str, pl.DataFrame]) 
 def build_features(
     rows: pl.DataFrame, daily: Mapping[str, pl.DataFrame], weather: pl.DataFrame | None = None
 ) -> pl.DataFrame:
-    """All model inputs for `rows`. `weather` has one row per date: date and `w_*` columns."""
+    """All model inputs for `rows`.
+
+    `weather` has date and `w_*` columns, one row per date; in training also `horizon_days`, one
+    row per date and horizon, so that each row gets the forecast made that far ahead.
+    """
     rows = add_history_features(rows, daily)
     rows = add_train_type(add_calendar_features(rows))
     if weather is None:
         return rows
-    return rows.join(
-        weather.rename({"date": "arrival_date"}),
-        on="arrival_date",
-        how="left",
-        maintain_order="left",
-    )
+    weather = weather.rename({"date": "arrival_date"})
+    keys = [c for c in ("arrival_date", "horizon_days") if c in weather.columns]
+    return rows.join(weather, on=keys, how="left", maintain_order="left")
 
 
 def history_columns(columns: list[str]) -> list[str]:
