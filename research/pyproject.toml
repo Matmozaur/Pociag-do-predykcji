@@ -4,7 +4,10 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "altair>=6.3.0",
+    "eccodes>=2.41",
+    "eccodeslib>=2.50",  # the C library eccodes calls
     "holidays>=0.109",
+    "httpx>=0.28",
     "lightgbm>=4.7.0",
     "marimo>=0.25.1",
     "numpy>=2.5.4",

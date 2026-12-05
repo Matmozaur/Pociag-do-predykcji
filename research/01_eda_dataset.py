@@ -61,7 +61,7 @@ def _(mo):
     | `board_2022` | `data/delays.csv`: station arrival boards, snapshotted every 5 minutes in May 2022 |
     | `plk_db` | optional: the delay history the project's Airflow collects from PLK into PostgreSQL |
 
-    Weather comes from Open-Meteo. The output is `data/training_dataset.parquet`, which
+    Weather comes from NOAA's GFS forecast archive. The output is `data/training_dataset.parquet`, which
     `02_delay_model.py` trains on.
     """)
     return
@@ -832,25 +832,26 @@ def _(mo):
     mo.md(r"""
     ## 5. Weather
 
-    Daily values for the 16 voivodeship capitals, aggregated to **one row per day for the whole
-    country** (mean and extreme temperatures, rain, snow, humidity, wind gusts, share of wet cities).
-    Source: Open-Meteo archive (CC BY 4.0). Cached in `data/weather_pl_daily.csv`.
+    The **forecast** for 16 voivodeship capitals every 6 hours, aggregated to **one row per day for
+    the whole country** (mean and extreme temperatures, rain, snow, humidity, wind gusts, share of
+    wet cities). A forecast made days ahead only has forecast weather, so each date gets one row per
+    horizon 1–7: its values in the 00 UTC run of *date − (horizon − 1)*. The charts below use
+    horizon 1. Source: NOAA GFS 1° (public domain). Cached in `data/weather_pl_gfs.csv`.
     """)
     return
 
 
 @app.cell
-def _(DATA_DIR, arrivals, pl, wx):
-    _periods = (
-        arrivals.group_by("source")
-        .agg(start=pl.col("arrival_date").min(), end=pl.col("arrival_date").max())
-        .sort("source")
+def _(DATA_DIR, arrivals, ft, pl, wx):
+    weather = wx.load(
+        [
+            (_day, _horizon)
+            for _day in arrivals["arrival_date"].unique()
+            for _horizon in range(1, ft.MAX_HORIZON + 1)
+        ],
+        DATA_DIR / "weather_pl_gfs.csv",
     )
-    weather = wx.load_observed(
-        list(zip(_periods["start"], _periods["end"])), DATA_DIR / "weather_pl_daily.csv"
-    )
-    _missing = set(arrivals["arrival_date"].unique()) - set(weather["date"])
-    assert not _missing, f"no weather for {sorted(_missing)}"
+    assert weather.null_count().sum_horizontal().item() == 0, "weather is incomplete"
     weather
     return (weather,)
 
@@ -858,7 +859,8 @@ def _(DATA_DIR, arrivals, pl, wx):
 @app.cell
 def _(SOURCE_COLOR, alt, ft, late_stats, mo, pl, weather):
     _daily = late_stats("arrival_date").join(
-        weather.rename({"date": "arrival_date"}), on="arrival_date"
+        weather.filter(pl.col("horizon_days") == 1).rename({"date": "arrival_date"}),
+        on="arrival_date",
     )
     _correlations = pl.concat(
         _daily.filter(pl.col("source") == _source).select(
@@ -1054,7 +1056,8 @@ def _(mo):
     * **No full year.** May 2022 and a few autumn weeks of 2026 cannot show a seasonal effect:
       winter, summer heat and holiday peaks are unseen. Month and day-of-year are stored but the
       model ignores them until the data covers a year.
-    * **Weather has one value per day**, so its effect is barely identifiable from this many days.
+    * **Weather has one value per day** for the whole country, so its effect is barely identifiable
+      from this many days.
     * **Different measurement.** 2022 delays are what station boards showed at 95 stations; 2026
       delays are PLK's confirmed actual arrivals at every stop. `source` is a feature for that reason.
     * **Four and a half years apart.** Train numbers and timetables changed. History features look
