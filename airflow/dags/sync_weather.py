@@ -1,4 +1,4 @@
-"""DAG sync_weather — every 6 hours: daily weather for Poland, recent past and forecast."""
+"""DAG sync_weather — every 6 hours: the daily weather forecast for Poland."""
 
 from __future__ import annotations
 

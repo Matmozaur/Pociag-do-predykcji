@@ -10,6 +10,7 @@ def _():
     import json
 
     import altair as alt
+    import httpx
     import lightgbm as lgb
     import marimo as mo
     import numpy as np
@@ -40,6 +41,7 @@ def _():
         alt,
         dt,
         ft,
+        httpx,
         json,
         lgb,
         ml,
@@ -798,6 +800,7 @@ def _(
     dt,
     final_predict,
     ft,
+    httpx,
     mo,
     pl,
     recent,
@@ -823,18 +826,10 @@ def _(
             for h, day in enumerate(days, start=1)
         )
         try:
-            weather = wx.load_forecast(days[0], days[-1])
-            note = "Weather: Open-Meteo forecast."
-        except OSError as error:
-            weather = wx.aggregate_country(
-                pl.DataFrame(
-                    schema={
-                        **dict.fromkeys(wx.DAILY_VARIABLES, pl.Float64),
-                        "city": pl.String,
-                        "date": pl.Date,
-                    }
-                )
-            )
+            weather = wx.load([(day, h) for h, day in enumerate(days, start=1)])
+            note = "Weather: NOAA GFS forecast."
+        except (OSError, httpx.HTTPError) as error:
+            weather = wx.empty()
             note = f"Weather forecast unavailable ({error}); predicted without it."
         featured = ft.build_features(rows, ft.daily_from_arrivals(arrivals), weather)
         return days, final_predict(featured), note
@@ -945,8 +940,8 @@ def _(
     ### Limits of the served model
 
     * Collect **at least a full year**; re-run both notebooks as the history grows.
-    * Training uses *observed* weather but a real forecast uses *predicted* weather, so the weather
-      contribution measured here is optimistic, more so far ahead.
+    * Weather is the country-wide GFS forecast of the day the prediction is made: coarse by design.
+      Too few distinct days are covered to learn what rare weather, such as heavy snow, does.
     * Test days are few and close together: expect real performance to vary as much as the per-day
       chart does.
     * Long delays are rare: probabilities for 60+ minutes rank trains roughly but are individually

@@ -9,7 +9,7 @@ Europe/Warsaw; `catchup=False`, `max_active_runs=1`.
 | `sync_schedules` | `30 2 * * *` | task `stations`: `/dictionaries/stations`, `/dictionaries/cities`; task `schedules`: `/schedules?dateFrom=D&dateTo=D` for today … today+7 | `stations` (+ city, packaged coordinates); `trains` upsert (operating dates merged), `schedule_stops` replaced per train |
 | `sync_operations` | `*/10 * * * *` | `/operations?withPlanned=true`, all pages | `operations` upsert (`updated_at` = seen in this snapshot), `operation_stops` upsert (unchanged rows skipped), stops a run no longer lists deleted |
 | `sync_disruptions` | `*/15 * * * *` | `/disruptions?dateFrom=today&dateTo=today+1` | `disruptions` replaced; `disruption_history` gets every state not seen before (a known one only has `last_seen_at` extended) |
-| `sync_weather` | `15 */6 * * *` | Open-Meteo `/v1/forecast`: daily values for 16 voivodeship capitals, from 35 days back to 15 days ahead | `weather_daily` upsert, one row per date for the whole country |
+| `sync_weather` | `15 */6 * * *` | NOAA GFS (NOMADS): the 1° forecast over Poland every 6 h, today to 14 days ahead (62 requests, ~120 kB) | `weather_daily` upsert, one row per date for the whole country |
 
 ## PLK data rules (`transform.py`)
 
@@ -37,18 +37,27 @@ Europe/Warsaw; `catchup=False`, `max_active_runs=1`.
 
 ## Weather data rules (`weather.py`)
 
-- Source: Open-Meteo (https://open-meteo.com), CC BY 4.0, no key. The free tier is for
-  non-commercial use.
-- One request returns every city. A city/date with a missing value is dropped; a date is written
-  only when all 16 cities have it, so country values are always comparable.
+- Source: NOAA GFS through the NOMADS grib filter
+  (`/cgi-bin/filter_gfs_1p00.pl`). US government data in the public domain, no key; NOAA asks
+  clients to limit their request rate (the client pauses 0.6 s before each request).
+- Only a sparse forecast is read: the 00 UTC run, the 1° grid over Poland, every 6 h. Each of the
+  16 voivodeship capitals takes its nearest grid point. Today's run is used when its last step is
+  published, else yesterday's; a run with a missing step fails the sync.
+- Fields: 2 m temperature and humidity, surface gust, 6 h precipitation, categorical snow. The
+  GRIB2 files (simple packing) are read by `weather.py` itself.
+- A date (UTC) takes temperature, humidity and gust at 00, 06, 12 and 18 h, and precipitation from
+  the four 6 h periods ending at 06 … 24 h. Precipitation counts as snow when the snow flag is set
+  at the end of its period.
 - Country values: mean and extreme of the daily min/max temperature, mean and max precipitation and
-  snowfall, mean rain and humidity, strongest wind gust, share of cities with at least 1 mm.
-- `is_forecast` is true for today and later (Europe/Warsaw). A date is rewritten by every sync that
-  covers it, so a forecast is replaced by the later value; a past value is never replaced by a
-  forecast.
+  snow (mm of water), mean rain and humidity, strongest wind gust (km/h), share of cities with at
+  least 1 mm.
+- Every sync rewrites today and the next 14 dates (`is_forecast` true). A past date keeps the last
+  forecast stored for it.
+- Training uses the same cities, steps and aggregation on NOAA's archived runs
+  (`research/weather.py`), taking for each arrival the run of the day the forecast would be made.
 
 ## Connections
 
 `pociag_postgres` (curated DB), `pociag_plk` (host = PLK base URL, password = API key) and
-`pociag_weather` (host = Open-Meteo base URL), defined as `AIRFLOW_CONN_*` env vars in
+`pociag_weather` (host = NOMADS base URL), defined as `AIRFLOW_CONN_*` env vars in
 `infra/docker-compose.yml`.

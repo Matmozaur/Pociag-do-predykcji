@@ -1,118 +1,149 @@
-"""Daily weather for Poland from Open-Meteo (https://open-meteo.com, CC BY 4.0, no API key).
+"""Weather inputs of the delay model: archived NOAA GFS forecasts (public domain, no key).
 
-Weather is pulled for the 16 voivodeship capitals only and aggregated to one row per day for the
-whole country. Observed weather comes from the archive API (ERA5-based), the coming days from the
-forecast API. Only coordinates and dates are sent.
+A model that forecasts a delay days ahead only has a weather forecast, so it is trained on the
+forecasts as they were issued: an arrival on date D forecast h days ahead gets the values of D from
+the 00 UTC run of D - (h - 1), the run of the day the forecast is made. Cities, steps and the
+aggregation to one row per date for Poland are the pipeline's (`pociag_processing.weather`), which
+serves the same values. Of NOAA's archive only the 1-degree files every 6 h are read, and of those
+only five fields, by byte range (about 8 MB per run).
+
+Needs network access and eccodes (the archive's GRIB packing is more than the pipeline reads).
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
-import urllib.parse
-import urllib.request
+import sys
+import time
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from pathlib import Path
 
+import eccodes
+import httpx
 import polars as pl
 
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
-FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
+sys.path.append(str(Path(__file__).resolve().parents[1] / "airflow" / "plugins"))
+from pociag_processing import weather as gfs  # noqa: E402
 
-CITIES: dict[str, tuple[float, float]] = {
-    "Białystok": (53.13, 23.16),
-    "Bydgoszcz": (53.12, 18.00),
-    "Gdańsk": (54.35, 18.65),
-    "Gorzów Wielkopolski": (52.73, 15.24),
-    "Katowice": (50.26, 19.02),
-    "Kielce": (50.87, 20.63),
-    "Kraków": (50.06, 19.94),
-    "Lublin": (51.25, 22.57),
-    "Łódź": (51.76, 19.46),
-    "Olsztyn": (53.78, 20.48),
-    "Opole": (50.67, 17.93),
-    "Poznań": (52.41, 16.93),
-    "Rzeszów": (50.04, 22.00),
-    "Szczecin": (53.43, 14.55),
-    "Warszawa": (52.23, 21.01),
-    "Wrocław": (51.11, 17.03),
+ARCHIVE_URL = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
+# name -> variable and level in the archive's .idx file
+FIELDS = {
+    "temp": ("TMP", "2 m above ground"),
+    "humidity": ("RH", "2 m above ground"),
+    "gust": ("GUST", "surface"),
+    "precip": ("APCP", "surface"),
+    "snow": ("CSNOW", "surface"),
 }
-
-DAILY_VARIABLES: tuple[str, ...] = (
-    "temperature_2m_min",
-    "temperature_2m_max",
-    "precipitation_sum",
-    "rain_sum",
-    "snowfall_sum",
-    "relative_humidity_2m_mean",
-    "wind_gusts_10m_max",
-)
+VALUES: tuple[str, ...] = (
+    "temp_min_mean", "temp_min_lowest", "temp_max_mean", "temp_max_highest", "precip_mean",
+    "precip_max", "rain_mean", "snow_mean", "snow_max", "humidity_mean", "wind_gust_max",
+    "wet_city_share",
+)  # fmt: skip
+_SCHEMA = {"date": pl.Date, "horizon_days": pl.Int8, **{f"w_{v}": pl.Float64 for v in VALUES}}
 
 
-def fetch_cities(url: str, start: dt.date, end: dt.date) -> pl.DataFrame:
-    """One row per city and date, from one request for all cities."""
-    query = urllib.parse.urlencode(
-        {
-            "latitude": ",".join(str(lat) for lat, _ in CITIES.values()),
-            "longitude": ",".join(str(lon) for _, lon in CITIES.values()),
-            "start_date": start.isoformat(),
-            "end_date": end.isoformat(),
-            "daily": ",".join(DAILY_VARIABLES),
-            "timezone": "Europe/Warsaw",
-        }
-    )
-    request = urllib.request.Request(f"{url}?{query}", headers={"User-Agent": "pociag-research"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        payload = json.load(response)
-    schema = {name: pl.Float64 for name in DAILY_VARIABLES}
-    return pl.concat(
-        pl.DataFrame(
-            {name: location["daily"][name] for name in DAILY_VARIABLES}, schema=schema
-        ).with_columns(
-            city=pl.lit(city),
-            date=pl.Series(location["daily"]["time"]).str.to_date(),
+def empty() -> pl.DataFrame:
+    """The columns of `load` without a row: the model then sees missing weather."""
+    return pl.DataFrame(schema=_SCHEMA)
+
+
+def _get(client: httpx.Client, path: str, byte_range: str | None = None) -> bytes:
+    headers = {"Range": f"bytes={byte_range}"} if byte_range else {}
+    for attempt in range(5):
+        try:
+            response = client.get(path, headers=headers)
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code in (403, 404) or attempt == 4:
+                raise
+        except httpx.TransportError:
+            if attempt == 4:
+                raise
+        time.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
+def _step_messages(client: httpx.Client, run: dt.date, lead: int) -> dict[str, bytes]:
+    path = f"/gfs.{run:%Y%m%d}/00/atmos/gfs.t00z.pgrb2.1p00.f{lead:03d}"
+    index = [line.split(":") for line in _get(client, f"{path}.idx").decode("ascii").splitlines()]
+    messages = {}
+    for name, (variable, level) in FIELDS.items():
+        if name == "precip" and lead == 0:
+            continue
+        if name == "precip":
+            period = f"{lead - 6}-{lead} hour acc fcst"
+        else:
+            period = f"{lead} hour fcst" if lead else "anl"
+        # At +6 h the 6 h sum and the sum since the start are the same period, listed twice.
+        at = next(i for i, part in enumerate(index) if part[3:6] == [variable, level, period])
+        span = f"{index[at][1]}-{int(index[at + 1][1]) - 1}"
+        messages[name] = _get(client, path, span)
+    return messages
+
+
+def _readings(messages: dict[str, bytes], run: dt.date, lead: int) -> dict[str, gfs.Reading]:
+    points = {c: (round(lat), round(lon)) for c, (lat, lon) in gfs.CITIES.items()}
+    values: dict[str, dict[str, float]] = {}
+    for name, message in messages.items():
+        handle = eccodes.codes_new_from_message(message)
+        try:
+            found = (
+                eccodes.codes_get_long(handle, "dataDate"),
+                eccodes.codes_get_long(handle, "endStep"),
+                eccodes.codes_get_long(handle, "Ni"),
+                eccodes.codes_get_long(handle, "Nj"),
+            )
+            if found != (int(f"{run:%Y%m%d}"), lead, 360, 181):
+                raise ValueError(f"unexpected {name} message in the {run} +{lead} h file: {found}")
+            grid = eccodes.codes_get_values(handle)
+        finally:
+            eccodes.codes_release(handle)
+        # The global 1-degree grid starts at 90N 0E and runs north to south.
+        values[name] = {c: float(grid[(90 - lat) * 360 + lon]) for c, (lat, lon) in points.items()}
+    return {
+        city: gfs.Reading(
+            temp_c=values["temp"][city] - 273.15,
+            humidity=values["humidity"][city],
+            gust_ms=values["gust"][city],
+            precip_mm=max(values["precip"][city], 0.0) if "precip" in values else None,
+            snow=values["snow"][city] > 0.5,
         )
-        for city, location in zip(CITIES, payload, strict=True)
+        for city in gfs.CITIES
+    }
+
+
+def _fetch(pairs: list[tuple[dt.date, int]]) -> pl.DataFrame:
+    runs: dict[dt.date, list[tuple[dt.date, int]]] = {}
+    for day, horizon in pairs:
+        runs.setdefault(day - dt.timedelta(days=horizon - 1), []).append((day, horizon))
+    rows = []
+    with httpx.Client(base_url=ARCHIVE_URL, timeout=60) as client, ThreadPoolExecutor(16) as pool:
+        for run, wanted in sorted(runs.items()):
+            leads = sorted({(h - 1) * 24 + hour for _, h in wanted for hour in gfs.STEP_HOURS})
+            fetched = pool.map(lambda lead, run=run: _step_messages(client, run, lead), leads)
+            steps = {lead: _readings(m, run, lead) for lead, m in zip(leads, fetched, strict=True)}
+            for day, horizon in wanted:
+                day_steps = [steps[(horizon - 1) * 24 + hour] for hour in gfs.STEP_HOURS]
+                values = asdict(gfs.country_day(day, day_steps, is_forecast=True))
+                rows.append((day, horizon, *(float(values[v]) for v in VALUES)))
+    return pl.DataFrame(rows, schema=_SCHEMA, orient="row")
+
+
+def load(pairs: Iterable[tuple[dt.date, int]], cache: Path | None = None) -> pl.DataFrame:
+    """date, horizon_days and `w_*` for every (date, horizon); only uncached pairs are fetched."""
+    wanted = pl.DataFrame(
+        sorted(set(pairs)), schema={"date": pl.Date, "horizon_days": pl.Int8}, orient="row"
     )
-
-
-def aggregate_country(cities: pl.DataFrame) -> pl.DataFrame:
-    """One row per date for the whole country; every column but `date` starts with `w_`."""
-    return (
-        cities.group_by("date")
-        .agg(
-            w_temp_min_mean=pl.col("temperature_2m_min").mean(),
-            w_temp_min_lowest=pl.col("temperature_2m_min").min(),
-            w_temp_max_mean=pl.col("temperature_2m_max").mean(),
-            w_temp_max_highest=pl.col("temperature_2m_max").max(),
-            w_precip_mean=pl.col("precipitation_sum").mean(),
-            w_precip_max=pl.col("precipitation_sum").max(),
-            w_rain_mean=pl.col("rain_sum").mean(),
-            w_snow_mean=pl.col("snowfall_sum").mean(),
-            w_snow_max=pl.col("snowfall_sum").max(),
-            w_humidity_mean=pl.col("relative_humidity_2m_mean").mean(),
-            w_wind_gust_max=pl.col("wind_gusts_10m_max").max(),
-            w_wet_city_share=(pl.col("precipitation_sum") >= 1.0).mean(),
-        )
-        .sort("date")
-    )
-
-
-def load_observed(periods: list[tuple[dt.date, dt.date]], cache: Path) -> pl.DataFrame:
-    """Country aggregates for every date of the periods; only periods not cached are requested."""
-    cached = pl.read_csv(cache, try_parse_dates=True) if cache.exists() else None
-    known = set(cached["date"].to_list()) if cached is not None else set()
-    parts = [cached] if cached is not None else []
-    for start, end in periods:
-        days = {start + dt.timedelta(days=i) for i in range((end - start).days + 1)}
-        if days - known:
-            fetched = fetch_cities(ARCHIVE_URL, start, end).drop_nulls("temperature_2m_max")
-            parts.append(aggregate_country(fetched))
-    weather = pl.concat(parts, how="vertical_relaxed").unique("date", keep="last").sort("date")
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    weather.write_csv(cache)
-    return weather
-
-
-def load_forecast(start: dt.date, end: dt.date) -> pl.DataFrame:
-    """Country aggregates of the forecast (recent past days are served too)."""
-    return aggregate_country(fetch_cities(FORECAST_URL, start, end))
+    known = empty()
+    if cache is not None and cache.exists():
+        known = pl.read_csv(cache, schema=_SCHEMA)
+    missing = wanted.join(known, on=["date", "horizon_days"], how="anti")
+    if missing.height:
+        known = pl.concat([known, _fetch(missing.rows())]).sort("date", "horizon_days")
+        if cache is not None:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            known.write_csv(cache)
+    return wanted.join(known, on=["date", "horizon_days"], how="left", maintain_order="left")

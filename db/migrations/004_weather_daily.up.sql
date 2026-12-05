@@ -1,7 +1,7 @@
 -- 004_weather_daily.up.sql
 -- Inputs of the delay model that the pipeline did not store yet:
---   * weather_daily: one row per date for the whole country (16 voivodeship capitals), written by
---     sync_weather. Past dates hold the latest value seen, today and later a forecast;
+--   * weather_daily: one forecast row per date for the whole country (16 voivodeship capitals),
+--     written by sync_weather. A past date keeps the last forecast stored for it;
 --   * an index for finding every run of one train (carrier and number) across schedules.
 
 BEGIN;
@@ -15,7 +15,7 @@ CREATE TABLE weather_daily (
     precip_mean      DOUBLE PRECISION NOT NULL,   -- precipitation and rain in mm
     precip_max       DOUBLE PRECISION NOT NULL,
     rain_mean        DOUBLE PRECISION NOT NULL,
-    snow_mean        DOUBLE PRECISION NOT NULL,   -- snowfall in cm
+    snow_mean        DOUBLE PRECISION NOT NULL,   -- precipitation that fell as snow, mm of water
     snow_max         DOUBLE PRECISION NOT NULL,
     humidity_mean    DOUBLE PRECISION NOT NULL,   -- relative humidity in %
     wind_gust_max    DOUBLE PRECISION NOT NULL,   -- km/h

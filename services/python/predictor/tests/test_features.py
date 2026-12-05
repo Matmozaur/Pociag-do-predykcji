@@ -81,3 +81,21 @@ def test_calibrate_interpolates_each_threshold() -> None:
 
     assert abs(result[0] - 0.8) < 1e-4
     assert abs(result[1] - 0.4) < 1e-4
+
+
+def test_weather_is_joined_by_the_horizon_when_it_has_one() -> None:
+    day = date(2026, 11, 20)
+    history = arrivals([(datetime(2026, 11, 20, 12), 0, "IC")])
+    keyed = ar.add_keys(ar.recover_identity(history))
+    rows = pl.concat(
+        keyed.with_columns(horizon_days=pl.lit(horizon, dtype=pl.Int8)) for horizon in (1, 3)
+    )
+    daily = ft.daily_from_arrivals(rows)
+    per_horizon = pl.DataFrame(
+        {"date": [day] * 2, "horizon_days": [3, 1], "w_snow_max": [3.0, 1.0]},
+        schema_overrides={"horizon_days": pl.Int8},
+    )
+    per_date = pl.DataFrame({"date": [day], "w_snow_max": [5.0]})
+
+    assert ft.build_features(rows, daily, per_horizon)["w_snow_max"].to_list() == [1.0, 3.0]
+    assert ft.build_features(rows, daily, per_date)["w_snow_max"].to_list() == [5.0, 5.0]

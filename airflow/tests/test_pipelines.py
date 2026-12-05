@@ -124,39 +124,16 @@ def test_sync_disruptions_covers_today_and_tomorrow() -> None:
     assert [name for name, _ in repo.calls] == ["replace_disruptions"]
 
 
-class FakeWeather:
-    def __init__(self, payload: list[dict[str, Any]]) -> None:
-        self.payload = payload
-        self.requested: tuple[date, date] | None = None
-
-    def daily(self, date_from: date, date_to: date) -> list[dict[str, Any]]:
-        self.requested = (date_from, date_to)
-        return self.payload
-
-
-def test_sync_weather_saves_past_and_forecast_days() -> None:
-    weather, repo = FakeWeather(load("weather.json")), RecordingRepository()
+def test_sync_weather_saves_the_forecast_days(monkeypatch: pytest.MonkeyPatch) -> None:
+    days = [object(), object()]
+    monkeypatch.setattr(pipelines, "forecast_days", lambda client, today: days)
+    repo = RecordingRepository()
 
     summary = pipelines.sync_weather(
         date(2026, 11, 23),
-        client=cast(WeatherClient, weather),
+        client=cast(WeatherClient, object()),
         repository=cast(Repository, repo),
     )
 
-    assert weather.requested == (date(2026, 10, 19), date(2026, 12, 8))
-    assert summary == {"days": 3, "forecast_days": 1}
-    [(name, (days,))] = repo.calls
-    assert name == "save_weather" and len(days) == 3
-
-
-def test_sync_weather_fails_without_a_complete_day() -> None:
-    repo = RecordingRepository()
-
-    with pytest.raises(ValueError, match="no complete day"):
-        pipelines.sync_weather(
-            date(2026, 11, 23),
-            client=cast(WeatherClient, FakeWeather([])),
-            repository=cast(Repository, repo),
-        )
-
-    assert repo.calls == []
+    assert summary == {"days": 2}
+    assert repo.calls == [("save_weather", (days,))]

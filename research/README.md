@@ -8,10 +8,13 @@ Two [marimo](https://marimo.io) notebooks. Run them in order.
 | `02_delay_model.py` | trains and compares models for the seven delay ranges, 1–7 days ahead; forecasts the coming week | `../services/python/predictor/model/` (committed) |
 
 The model inputs are built by `pociag_predictor.features` and `pociag_predictor.arrivals`, the
-predictor service's own code, so training and serving agree. `weather.py` pulls daily weather for
-the 16 voivodeship capitals from [Open-Meteo](https://open-meteo.com) (CC BY 4.0, no key, free
-for non-commercial use) and aggregates it to one row per day for Poland; the pipeline's
-`sync_weather` stores the same values for serving.
+predictor service's own code, so training and serving agree.
+
+Weather is [NOAA GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/) (US government data in the
+public domain, no key). It is deliberately sparse: the forecast at the 16 voivodeship capitals every
+6 hours, aggregated to one row per day for Poland. `weather.py` reads the archived forecasts as they
+were issued, using the pipeline's own aggregation (`airflow/plugins/pociag_processing/weather.py`),
+and `sync_weather` stores the same values for serving.
 
 ## Shipping a retrained model
 
@@ -39,5 +42,5 @@ export POCIAG_RESEARCH_DATABASE_URL="postgresql://pociag:<POSTGRES_PASSWORD>@127
 Without that variable and without a cache, the notebooks run on the CSV alone (two weeks of May
 2022), which is enough to execute them but not to judge a model.
 
-The first notebook needs network access for weather. The second uses it only for the forecast of the
+The first notebook needs network access for weather (about 0.5 GB on the first run, then cached). The second uses it only for the forecast of the
 coming week and predicts without weather if the request fails.

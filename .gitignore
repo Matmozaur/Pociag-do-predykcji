@@ -233,3 +233,7 @@ __marimo__/
 
 # Local AWS deployment guide
 /docs/aws-deployment-guide.html
+
+# Local result and explanation pages, for analysis only
+/research/*.html
+/research/reports/
