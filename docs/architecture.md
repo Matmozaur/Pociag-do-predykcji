@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-PLK Open Data API (X-API-Key), Open-Meteo (weather)
+PLK Open Data API (X-API-Key), NOAA GFS (weather)
    │  Airflow 2.10 DAGs → pociag_processing (plk → transform → repository)
    ▼
 PostgreSQL 16 "pociag" (db/migrations)
@@ -26,7 +26,7 @@ instance (`infra/docker-compose.prod.yml`, behind Caddy), deployed by CI on ever
 | Component | Responsibility | Contract |
 |---|---|---|
 | `airflow/dags` | Four thin TaskFlow DAGs; each task calls one `pociag_processing.pipelines.sync_*` | [specs/pipelines.md](../specs/pipelines.md) |
-| `airflow/plugins/pociag_processing` | Fetch PLK, normalise, write. `plk.py` (HTTP), `weather.py` (Open-Meteo client and country aggregation), `transform.py` (pure payload → `models.py` rows; all PLK quirks), `repository.py` (all SQL), `pipelines.py` (entrypoints), `tracing.py`, `data/station_coordinates.json` | [specs/pipelines.md](../specs/pipelines.md) |
+| `airflow/plugins/pociag_processing` | Fetch PLK, normalise, write. `plk.py` (HTTP), `weather.py` (NOAA GFS client, GRIB2 reader and country aggregation), `transform.py` (pure payload → `models.py` rows; all PLK quirks), `repository.py` (all SQL), `pipelines.py` (entrypoints), `tracing.py`, `data/station_coordinates.json` | [specs/pipelines.md](../specs/pipelines.md) |
 | `db/migrations` | The schema below (golang-migrate) | `001_init.up.sql`, `002_disruption_id_bigint.up.sql`, `003_delay_history.up.sql`, `004_weather_daily.up.sql` |
 | `services/go/api` | Frontend-shaped read API: `handler` (HTTP) → `service` (builds views, pure) → `repository` (pgx SQL); `position` is the train-position model | [specs/openapi/api.yml](../specs/openapi/api.yml) |
 | `services/python/predictor` | Delay predictor (FastAPI): `predictor` (inputs, fallbacks), `features` + `arrivals` (shared with `research/`), `ml` (the artifact in `model/`), `model` (ranges, history shares), `repository` (read-only SQL), `app` (HTTP), `tracing`. Called by the api only | [specs/openapi/predictor.yml](../specs/openapi/predictor.yml) |
@@ -41,7 +41,7 @@ instance (`infra/docker-compose.prod.yml`, behind Caddy), deployed by CI on ever
 | `sync_schedules` | `30 2 * * *` | `stations` >> `schedules` (today … today+7) | 2 × 10 min / none |
 | `sync_operations` | `*/10 * * * *` | `operations` | 0 / 9 min |
 | `sync_disruptions` | `*/15 * * * *` | `disruptions` (today, tomorrow), `disruption_history` | 1 × 2 min / 14 min |
-| `sync_weather` | `15 */6 * * *` | `weather` (35 days back, 15 ahead) → `weather_daily` | 2 × 10 min / none |
+| `sync_weather` | `15 */6 * * *` | `weather` (today and 14 days ahead) → `weather_daily` | 2 × 10 min / none |
 
 All DAGs: `catchup=False`, `max_active_runs=1`, start unpaused. Requests and written tables per
 DAG are in `specs/pipelines.md`.
@@ -92,7 +92,7 @@ operation_stops ──► stop_delays, run_delays (views over operations + opera
 | `operations` | A train's run on an operating date and its status | surrogate id; unique (train, date) |
 | `operation_stops` | Planned vs actual arrival/departure (actual = PLK forecast until `is_confirmed`), delays in minutes, cancelled | (operation, seq); seq = PLK `actualSequenceNumber` |
 | `disruptions` | Disruptions for today and tomorrow; dates = min/max affected operating date; `affected_trains` = number of distinct affected runs (the runs themselves are not stored) | PLK id (`BIGINT`: PLK ids are int64 and exceed the INTEGER range), unique only within one response |
-| `weather_daily` | Daily weather for the whole country (16 voivodeship capitals); today and later are forecasts | date |
+| `weather_daily` | Daily weather forecast for the whole country (16 voivodeship capitals); a past date keeps its last forecast | date |
 | `disruption_history` | Every distinct state a disruption has had (type, stations, message, dates, `affected_trains`), with `first_seen_at` / `last_seen_at`; written with each disruptions sync, never deleted | surrogate id; unique over all content columns (NULLs equal) |
 
 Child rows cascade on delete of their train / operation.
@@ -121,7 +121,7 @@ is early; PLK omits the minutes of an on-time stop, which counts as 0):
 Limits: PLK serves only the current snapshot, so a day with no successful `sync_operations` runs
 is lost for good (the stack was not running roughly 13–21 Oct and 9–18 Nov 2026, which left gaps), and runs seen only
 before they finished stay partial. Only the latest values are stored, not how a forecast evolved
-during the run. Weather is stored from `004_weather_daily` on (35 days back at the first sync).
+during the run. Weather forecasts are stored from `004_weather_daily` on.
 
 - **Status** — `S` not started, `P` in progress, `C` completed, `X` cancelled, `Q` partly
   cancelled (api: `not_started` … `partial_cancelled`). Other PLK statuses are skipped.
