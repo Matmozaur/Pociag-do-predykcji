@@ -28,7 +28,7 @@ paths:
 
   /api/v1/search/stations:
     get:
-      summary: Station autocomplete (name substring or city prefix; name prefix matches first)
+      summary: Station autocomplete (name substring or city prefix; name prefix matches first, then the stations with the most upcoming long-distance, then all, timetable stops; city pseudo-stations such as "WARSZAWA -" are not offered)
       parameters:
         - {name: q, in: query, required: true, schema: {type: string, minLength: 2}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 20, default: 10}}
@@ -46,7 +46,7 @@ paths:
 
   /api/v1/map/stations:
     get:
-      summary: Stations that have coordinates
+      summary: Stations that have coordinates, most upcoming long-distance, then all, timetable stops first
       responses:
         '200':
           description: Stations

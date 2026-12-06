@@ -318,6 +318,41 @@ func TestLiveTrainsSortByDelay(t *testing.T) {
 	equal(t, "page", ids, []int64{204, 205})
 }
 
+// Popularity is cached per repository, so the stations are inserted before the first search.
+func TestSearchStationsRanksBusierStationsFirst(t *testing.T) {
+	repo := setup(t)
+	ctx := context.Background()
+	// Short: one stop of a regional train running on 3 upcoming dates (3 stops), and stops of an IC train that only ran in the past; Busy: two stops of a one-day IC train.
+	execSQL(ctx, t, `
+		INSERT INTO stations (id, name, city, latitude, longitude) VALUES
+		    (30, 'Zeta Short', NULL, 50.0, 20.0), (31, 'Zeta Busy Station', NULL, 50.1, 20.1),
+		    (32, 'ZETA -', 'Zeta', NULL, NULL), (33, 'Alpha Zeta', NULL, NULL, NULL);
+		INSERT INTO trains (id, schedule_id, order_id, category, operating_dates) VALUES
+		    (30, 2026, 300, 'IC', ARRAY[current_date]), (31, 2026, 301, 'R', ARRAY[current_date, current_date + 1, current_date + 2]),
+		    (32, 2026, 302, 'IC', ARRAY[current_date - 30, current_date - 29]); -- past dates do not count
+		INSERT INTO schedule_stops (train_id, seq, station_id, arrival, departure) VALUES
+		    (30, 1, 31, NULL, '08:00'), (30, 2, 31, '09:00', '09:01'), (31, 1, 30, NULL, '08:00'),
+		    (31, 2, 33, '10:00', '10:01'), (31, 3, 33, '11:00', NULL), (31, 4, 33, '12:00', NULL),
+		    (32, 1, 30, NULL, '08:00'), (32, 2, 30, '09:00', '09:01'), (32, 3, 30, '10:00', NULL);`)
+	stations, err := repo.SearchStations(ctx, "ZETA", 10) // case-insensitive
+	check(t, err)
+	names := []string{}
+	for _, st := range stations {
+		names = append(names, st.Name)
+	}
+	// Name prefix first, then long-distance stops before any number of regional ones; the city
+	// pseudo-station is not offered.
+	equal(t, "names", names, []string{"Zeta Busy Station", "Zeta Short", "Alpha Zeta"})
+
+	mapped, err := repo.ListMappedStations(ctx)
+	check(t, err)
+	order := map[int]int{}
+	for i, st := range mapped {
+		order[st.ID] = i
+	}
+	equal(t, "mapped: busier station first", order[31] < order[30], true)
+}
+
 // A wildcard in user text is a literal character, and a trailing backslash is not an error.
 func TestSearchTreatsLikeWildcardsLiterally(t *testing.T) {
 	repo := setup(t)

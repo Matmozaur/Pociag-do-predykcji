@@ -9,8 +9,6 @@ import { NavShell } from '@/components/NavShell'
 
 const PAGE_SIZE = 100
 
-const collator = new Intl.Collator('pl', { sensitivity: 'base' })
-
 // Lowercase + strip diacritics so "lodz" matches "Łódź".
 function normalize(value: string): string {
     return value
@@ -70,8 +68,7 @@ export default function StacjePage() {
     const sorted = useMemo(
         () =>
             (stationsQuery.data?.stations ?? [])
-                .map((s) => ({ station: s, haystack: normalize(`${s.name} ${s.city ?? ''}`) }))
-                .sort((a, b) => collator.compare(a.station.name, b.station.name)),
+                .map((s) => ({ station: s, haystack: normalize(`${s.name} ${s.city ?? ''}`) })),
         [stationsQuery.data],
     )
 
@@ -87,7 +84,7 @@ export default function StacjePage() {
             <div className="mx-auto max-w-2xl space-y-4 p-4 md:p-6">
                 <div>
                     <h1 className="text-xl font-bold text-white">Stacje</h1>
-                    <p className="mt-0.5 text-sm text-slate-500">Lista stacji kolejowych w kolejności alfabetycznej</p>
+                    <p className="mt-0.5 text-sm text-slate-500">Lista stacji kolejowych, od najbardziej ruchliwych</p>
                 </div>
 
                 <div className="relative">

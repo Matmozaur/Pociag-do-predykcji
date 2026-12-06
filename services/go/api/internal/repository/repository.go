@@ -5,8 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,6 +24,10 @@ import (
 type Repository struct {
 	pool   *pgxpool.Pool
 	tracer trace.Tracer
+
+	popularityMu sync.Mutex
+	popularity   map[int]int // station id -> timetable stops; see stationPopularity
+	popularityAt time.Time
 }
 
 func New(pool *pgxpool.Pool) *Repository {
@@ -108,16 +115,90 @@ func (r *Repository) SearchStations(ctx context.Context, query string, limit int
 	ctx, span := r.tracer.Start(ctx, "db.stations.search")
 	defer endSpan(span, &err)
 
-	// Prefix matches first, then other substring matches; shorter names first within each.
 	const sql = `
 		SELECT id, name, city, latitude, longitude
 		FROM stations
-		WHERE name ILIKE '%' || $1 || '%' OR city ILIKE $1 || '%'
-		ORDER BY name NOT ILIKE $1 || '%', length(name), name
-		LIMIT $2`
-	return r.stations(ctx, sql, likeLiteral(query), limit)
+		WHERE (name ILIKE '%' || $1 || '%' OR city ILIKE $1 || '%')
+		  AND rtrim(name) NOT LIKE '%-'` // PLK city pseudo-stations ("WARSZAWA -") have no timetable
+	stations, err := r.stations(ctx, sql, likeLiteral(query))
+	if err != nil {
+		return nil, err
+	}
+	popularity, err := r.stationPopularity(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	// Name-prefix matches first, then the busiest stations; shorter names first among equals.
+	prefix := strings.ToLower(query)
+	startsWith := func(st service.Station) bool { return strings.HasPrefix(strings.ToLower(st.Name), prefix) }
+	slices.SortFunc(stations, func(a, b service.Station) int {
+		if pa, pb := startsWith(a), startsWith(b); pa != pb {
+			if pa {
+				return -1
+			}
+			return 1
+		}
+		if d := popularity[b.ID] - popularity[a.ID]; d != 0 {
+			return d
+		}
+		if d := utf8.RuneCountInString(a.Name) - utf8.RuneCountInString(b.Name); d != 0 {
+			return d
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return stations[:min(limit, len(stations))], nil
 }
 
+// popularityTTL bounds how stale station popularity gets; the timetable changes once a day.
+const popularityTTL = time.Hour
+
+// longDistanceCategories are the commercial categories of national and international trains.
+var longDistanceCategories = []string{"IC", "EIC", "EIP", "TLK", "EC", "EN", "EC/IC", "EC/EIC", "Ex"}
+
+// stationPopularity ranks stations by their upcoming train stops in the timetable (a train
+// stops once per operating date from today on): long-distance stops first, as they tell a
+// national hub from a busy commuter stop, then all stops. The score is only meant for comparing;
+// it is cached because counting scans schedule_stops, too slow for every autocomplete keystroke.
+func (r *Repository) stationPopularity(ctx context.Context) (map[int]int, error) {
+	r.popularityMu.Lock()
+	defer r.popularityMu.Unlock()
+	if r.popularity != nil && time.Since(r.popularityAt) < popularityTTL {
+		return r.popularity, nil
+	}
+
+	const sql = `
+		WITH upcoming AS MATERIALIZED (
+			SELECT id, category,
+			       (SELECT count(*) FROM unnest(operating_dates) AS d WHERE d >= current_date)::int AS days
+			FROM trains
+		)
+		SELECT ss.station_id,
+		       COALESCE(sum(u.days) FILTER (WHERE u.category = ANY($1)), 0) * 1000000 + sum(u.days)
+		FROM schedule_stops ss
+		JOIN upcoming u ON u.id = ss.train_id AND u.days > 0
+		GROUP BY ss.station_id`
+	rows, err := r.pool.Query(ctx, sql, longDistanceCategories)
+	if err != nil {
+		return nil, fmt.Errorf("query station popularity: %w", err)
+	}
+	defer rows.Close()
+	popularity := map[int]int{}
+	for rows.Next() {
+		var id, n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("scan station popularity: %w", err)
+		}
+		popularity[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate station popularity: %w", err)
+	}
+	r.popularity, r.popularityAt = popularity, time.Now()
+	return popularity, nil
+}
+
+// ListMappedStations returns the stations that have coordinates, the busiest first.
 func (r *Repository) ListMappedStations(ctx context.Context) (_ []service.Station, err error) {
 	ctx, span := r.tracer.Start(ctx, "db.stations.mapped")
 	defer endSpan(span, &err)
@@ -127,7 +208,16 @@ func (r *Repository) ListMappedStations(ctx context.Context) (_ []service.Statio
 		FROM stations
 		WHERE latitude IS NOT NULL AND longitude IS NOT NULL
 		ORDER BY id`
-	return r.stations(ctx, sql)
+	stations, err := r.stations(ctx, sql)
+	if err != nil {
+		return nil, err
+	}
+	popularity, err := r.stationPopularity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortStableFunc(stations, func(a, b service.Station) int { return popularity[b.ID] - popularity[a.ID] })
+	return stations, nil
 }
 
 func (r *Repository) GetStation(ctx context.Context, id int) (_ *service.Station, err error) {
