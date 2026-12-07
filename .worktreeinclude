@@ -1,0 +1,4 @@
+# Gitignored files Claude Code copies into each new worktree (.claude/worktrees/).
+# The postgres and airflow MCP servers (.mcp.json) and the Makefile read these.
+infra/.env
+.opencode/.env

@@ -17,6 +17,8 @@ npm start         # next start (prod)
   `strict`). "Run build before finishing" is the check; `node_modules/.bin/eslint <path>` lints
   a single file.
 - No test runner is set up — don't assume `npm test` exists.
+- On the `/mnt/c` checkout, `npm run dev` sees edits only with `WATCHPACK_POLLING=true` (set for
+  Claude in `.claude/settings.json`); without it the browser shows stale code.
 
 ## Talking to the api
 
