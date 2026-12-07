@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TITLE · Pociąg do Predykcji</title>
+<style>
+/* One reading column, same look as research/*.html. Self-contained: no scripts, fonts or CDNs. */
+:root{--bg:#fcfcfb;--panel:#f1f2f3;--fg:#14171a;--muted:#555c64;--line:#d9dde1;--a:#2a78d6;--b:#eb6834;--soft:#a9b4c0;
+--display:"Barlow Semi Condensed","Arial Narrow",sans-serif;--body:"IBM Plex Sans",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#16191c;--panel:#20252a;--fg:#eceef0;--muted:#a9b1b9;--line:#343b42;--a:#3987e5;--b:#d95926;--soft:#5d6873;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 var(--body)}
+main{max-width:52rem;margin:0 auto;padding:2.5rem max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:2.5rem}
+section{display:flex;flex-direction:column;gap:1rem;min-width:0}
+h1,h2,h3{font-family:var(--display);line-height:1.15;margin:0;text-wrap:balance}
+h1{font-size:2.5rem}h2{font-size:1.6rem;border-top:3px solid var(--fg);padding-top:.6rem}h3{font-size:1.2rem;margin-top:.5rem}
+p,ul,ol{margin:0;max-width:68ch}ul,ol{padding-left:1.2rem}li+li{margin-top:.4rem}
+a{color:var(--a)}code{font-size:.88em;overflow-wrap:anywhere}
+.kicker,.note,figcaption,footer,small{color:var(--muted);font-size:.85rem}
+header{display:flex;flex-direction:column;gap:.8rem}.verdict{font-size:1.2rem;line-height:1.55}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:1px;background:var(--line);border:1px solid var(--line);margin:0}
+.stats div{background:var(--panel);padding:.8rem .9rem;display:flex;flex-direction:column;min-width:0}
+dt{font-size:.85rem;font-weight:600}dd{margin:0;font:700 2rem/1.2 var(--display);font-variant-numeric:tabular-nums}
+@media (max-width:640px){h1{font-size:2rem}}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.88rem;font-variant-numeric:tabular-nums}
+th,td{padding:.4rem .6rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-weight:600;border-bottom-color:var(--fg)}.n{text-align:right;white-space:nowrap}tr.hl{background:var(--panel);font-weight:600}
+/* Architecture: one .flow row per path; mark what this change adds or alters. */
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .5rem;font-size:.9rem}
+.node{border:1px solid var(--line);background:var(--panel);padding:.35rem .65rem;border-radius:6px}
+.node.new{border:2px solid var(--a)}.node.changed{border:2px dashed var(--b)}
+.arrow{color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:.3rem 1.2rem;font-size:.85rem;color:var(--muted)}
+.legend i{display:inline-block;width:.9rem;height:.7rem;margin-right:.4rem;border-radius:2px;vertical-align:middle}
+.legend i.new{border:2px solid var(--a)}.legend i.changed{border:2px dashed var(--b)}
+/* Metric bars: width = value / largest value shown; the selected model gets class s. */
+.bars{display:flex;flex-direction:column;gap:.5rem;font-size:.88rem}
+.bar{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 3.5rem;gap:.7rem;align-items:center}
+.track{position:relative;height:1rem}.track b{position:absolute;inset:0 auto 0 0;background:var(--soft);border-radius:0 4px 4px 0}.track b.s{background:var(--a)}
+.val{text-align:right;font-variant-numeric:tabular-nums}
+@media (max-width:520px){.bar{grid-template-columns:minmax(0,1fr) 3.5rem;row-gap:.15rem}.lab{grid-column:1/-1}}
+.ok{color:#1e7a46}.fail{color:#b3261e}.skip{color:var(--muted)}
+footer{border-top:1px solid var(--line);padding-top:1rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <p class="kicker">Pociąg do Predykcji · branch <code>BRANCH</code> · PR #N · DATE</p>
+  <h1>TITLE</h1>
+  <!-- One or two sentences: what changed, why, and whether it is ready. -->
+  <p class="verdict">VERDICT</p>
+</header>
+
+<!-- Optional: two to four headline numbers, each from a real output. Delete the block if there are none. -->
+<dl class="stats">
+  <div><dt>LABEL</dt><dd>VALUE</dd><small>CONTEXT</small></div>
+</dl>
+
+<section>
+<h2>What changed</h2>
+<!-- Group by area, one row each; files only where they help a reviewer find the change. -->
+<div class="scroll"><table>
+  <thead><tr><th>Area</th><th>Change</th><th>Where</th></tr></thead>
+  <tbody>
+    <tr><td>AREA</td><td>CHANGE</td><td><code>PATH</code></td></tr>
+  </tbody>
+</table></div>
+</section>
+
+<section>
+<h2>Impact</h2>
+<!-- Keep the items that apply. Say "none" rather than leaving an item out when a reader would ask. -->
+<ul>
+  <li><b>Users and contracts:</b> IMPACT</li>
+  <li><b>Data and schema:</b> IMPACT</li>
+  <li><b>Operations:</b> IMPACT (merging to main deploys to production)</li>
+  <li><b>Risk and rollback:</b> IMPACT</li>
+</ul>
+</section>
+
+<section>
+<h2>Architecture</h2>
+<!-- Only the paths this change touches, with real component names. One .flow per path. -->
+<div class="flow"><span class="node">PLK API</span><span class="arrow">→</span><span class="node changed">Airflow</span><span class="arrow">→</span><span class="node">PostgreSQL</span><span class="arrow">→</span><span class="node new">NEW PART</span></div>
+<p class="legend"><span><i class="new"></i>new</span><span><i class="changed"></i>changed</span><span><i style="border:1px solid var(--line)"></i>unchanged</span></p>
+<p>HOW THE PARTS WORK TOGETHER NOW, in two or three sentences.</p>
+</section>
+
+<!-- ML experiments only (model training or evaluation, research/): keep the three sections below. -->
+<section>
+<h2>How it was evaluated</h2>
+<div class="scroll"><table>
+  <tbody>
+    <tr><th>Question</th><td>WHAT THE MODEL PREDICTS, for whom, how far ahead</td></tr>
+    <tr><th>Label</th><td>TARGET and how it is derived (e.g. <code>run_delays</code>, <code>stop_delays</code>)</td></tr>
+    <tr><th>Data and split</th><td>DATE RANGE, ROWS, split by time (train / valid / test windows)</td></tr>
+    <tr><th>Features</th><td>GROUPS of inputs, and what is known at forecast time</td></tr>
+    <tr><th>Baselines</th><td>WHAT THE MODEL MUST BEAT (e.g. 7-day frequency, smoothed history)</td></tr>
+    <tr><th>Metrics</th><td>NAME, what it measures, and which direction is better</td></tr>
+    <tr><th>Tooling</th><td>NOTEBOOK / SCRIPT, libraries, seed, where the report is</td></tr>
+  </tbody>
+</table></div>
+</section>
+
+<section>
+<h2>Data sample</h2>
+<!-- Five to ten real rows of the modelling table (public PLK data; no secrets), plus class balance. -->
+<div class="scroll"><table>
+  <thead><tr><th>COLUMN</th><th class="n">COLUMN</th></tr></thead>
+  <tbody><tr><td>VALUE</td><td class="n">VALUE</td></tr></tbody>
+</table></div>
+<p class="note">ROWS × COLUMNS, DATE RANGE; class shares: SHARES.</p>
+</section>
+
+<section>
+<h2>Results</h2>
+<!-- Model against baselines on the test window; the main metric as bars, the rest in the table. -->
+<div class="bars">
+  <div class="bar"><span class="lab">MODEL</span><span class="track"><b class="s" style="width:80%"></b></span><span class="val">0.000</span></div>
+  <div class="bar"><span class="lab">BASELINE</span><span class="track"><b style="width:100%"></b></span><span class="val">0.000</span></div>
+</div>
+<div class="scroll"><table>
+  <thead><tr><th>Model</th><th class="n">METRIC</th><th class="n">METRIC</th></tr></thead>
+  <tbody>
+    <tr class="hl"><td>SELECTED MODEL</td><td class="n">0.000</td><td class="n">0.000</td></tr>
+    <tr><td>BASELINE</td><td class="n">0.000</td><td class="n">0.000</td></tr>
+  </tbody>
+</table></div>
+<ul><li>WHAT HOLDS, what does not, and the caveats (leakage, gaps in collection, small test window).</li></ul>
+</section>
+
+<section>
+<h2>Verification</h2>
+<!-- From /verify: the real result of each check. A skipped check says skipped and why. -->
+<div class="scroll"><table>
+  <thead><tr><th>Check</th><th>Result</th></tr></thead>
+  <tbody>
+    <tr><td><code>COMMAND</code></td><td class="ok">passed, DETAIL</td></tr>
+    <tr><td><code>COMMAND</code></td><td class="skip">skipped: REASON</td></tr>
+  </tbody>
+</table></div>
+</section>
+
+<section>
+<h2>Before merging</h2>
+<ul><li>OPEN QUESTION OR STEP FOR THE REVIEWER</li></ul>
+</section>
+
+<footer>Written by Claude Code from COMMITS. Local file, not tracked in git.</footer>
+</main>
+</body>
+</html>

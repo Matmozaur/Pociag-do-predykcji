@@ -237,3 +237,6 @@ __marimo__/
 # Local result and explanation pages, for analysis only
 /research/*.html
 /research/reports/
+
+# Change summaries (the change-summary skill), local only
+/docs/summaries/

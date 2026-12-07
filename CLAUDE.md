@@ -73,12 +73,18 @@ SQL tests (Go and Python) run only when `POCIAG_TEST_DATABASE_URL` points at a d
 database — they recreate its `public` schema. Never point it at the stack's database (a hook
 blocks `pociag` and `airflow`).
 
+Production data reaches the local database only through `/pull-remote-data`, which the user
+starts. It reads the source in read-only mode and merges into the local rows.
+
 ### Definition of done
 
 - Run the checks for every area you touched (`/verify` maps the diff to them) and report their
   real output; a check you skipped is reported as skipped. UI changes also get `/browser-check`.
 - Contract and schema changes follow `/contract-change` and `/new-migration`.
 - For a non-trivial change, have the `reviewer` agent check the branch before committing.
+- Finish with `/change-summary`: a short HTML page in `docs/summaries/` (gitignored) on what
+  changed, its impact and the architecture it touches. ML experiments add the evaluation setup, a
+  data sample and metrics.
 
 ### Runtime ports (host)
 
