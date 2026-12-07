@@ -1,29 +1,82 @@
 {
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "enabledMcpjsonServers": [
     "postgres",
     "airflow",
     "playwright",
     "context7"
   ],
+  "env": {
+    "WATCHPACK_POLLING": "true"
+  },
+  "claudeMdExcludes": [
+    "**/.venv/**",
+    "**/node_modules/**"
+  ],
   "permissions": {
     "allow": [
-      "Bash(npm run *)"
+      "Bash(npm run *)",
+      "Bash(make help)",
+      "Bash(make urls)",
+      "Bash(make test)",
+      "Bash(make api-test*)",
+      "Bash(make api-lint*)",
+      "Bash(make airflow-test*)",
+      "Bash(make airflow-lint*)",
+      "Bash(make predictor-test*)",
+      "Bash(make predictor-lint*)",
+      "Bash(make frontend-build)",
+      "Bash(make db-migrate-status)",
+      "Bash(go test *)",
+      "Bash(go vet *)",
+      "Bash(uv run pytest *)",
+      "Bash(uv run ruff check *)",
+      "Bash(uv run mypy *)",
+      "Bash(bash .claude/hooks/check-instruction-mirrors.sh*)"
+    ],
+    "ask": [
+      "Bash(make db-migrate-down*)"
+    ],
+    "deny": [
+      "Read(/infra/.env)",
+      "Read(/.opencode/.env)",
+      "Read(/.envsitter/**)",
+      "Edit(/services/python/predictor/model/**)",
+      "Bash(make reset*)",
+      "Bash(docker volume rm *)",
+      "Bash(docker compose * down -v*)",
+      "Bash(docker compose * down --volumes*)"
     ]
   },
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-test-db.sh\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard-migration-edit.sh\""
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Write|Edit",
         "hooks": [
           {
             "type": "command",
-            "statusMessage": "gofmt + go vet",
-            "command": "jq -r '.tool_input.file_path // .tool_response.filePath // empty' | { read -r f; [ -n \"$f\" ] || exit 0; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; case \"$f\" in /*) abs=\"$f\";; *) abs=\"$root/$f\";; esac; [ -f \"$abs\" ] || exit 0; case \"$abs\" in \"$root\"/services/go/*.go) d=$(dirname \"$abs\"); gofmt -w \"$abs\"; cd \"$d\" && go vet . ;; esac; }"
-          },
-          {
-            "type": "command",
-            "statusMessage": "ruff check",
-            "command": "jq -r '.tool_input.file_path // .tool_response.filePath // empty' | { read -r f; [ -n \"$f\" ] || exit 0; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; case \"$f\" in /*) abs=\"$f\";; *) abs=\"$root/$f\";; esac; [ -f \"$abs\" ] || exit 0; case \"$abs\" in \"$root\"/airflow/*.py) cd \"$root/airflow\" && uv run ruff check \"$abs\" ;; esac; }"
+            "statusMessage": "gofmt + go vet / ruff / mirror check",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-edit-check.sh\""
           },
           {
             "type": "command",
@@ -31,7 +84,7 @@
             "asyncRewake": true,
             "timeout": 180,
             "statusMessage": "eslint (frontend)",
-            "command": "jq -r '.tool_input.file_path // .tool_response.filePath // empty' | { read -r f; [ -n \"$f\" ] || exit 0; root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; case \"$f\" in /*) abs=\"$f\";; *) abs=\"$root/$f\";; esac; [ -f \"$abs\" ] || exit 0; case \"$abs\" in \"$root\"/services/frontend/*.ts|\"$root\"/services/frontend/*.tsx) cd \"$root/services/frontend\" && node_modules/.bin/eslint \"$abs\" || exit 2 ;; esac; }"
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-edit-eslint.sh\""
           }
         ]
       }

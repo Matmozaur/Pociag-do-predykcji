@@ -36,7 +36,8 @@ schema change must keep `repository.py`, `services/go/api/internal/repository` a
 `specs/openapi/api.yml` (api ↔ frontend), `specs/openapi/predictor.yml` (api ↔ predictor) and `specs/pipelines.md` (DAGs, PLK data rules) are the
 source of truth; `specs/openapi/plk-open-data.json` is the upstream API. Change the spec first,
 then the code. On doc conflicts trust: `infra/docker-compose.yml` → `.github/workflows/ci-cd.yaml`
-→ `Makefile`. `.github/instructions/*.instructions.md` mirror the nested CLAUDE.md files.
+→ `Makefile`. `.github/instructions/*.instructions.md` mirror the nested CLAUDE.md files: change
+both in the same commit (an edit hook shows the drift).
 
 ## Scope discipline — keep the diff small
 
@@ -69,7 +70,15 @@ make help                            # all targets
 ```
 
 SQL tests (Go and Python) run only when `POCIAG_TEST_DATABASE_URL` points at a disposable
-database — they recreate its `public` schema. Never point it at the stack's database.
+database — they recreate its `public` schema. Never point it at the stack's database (a hook
+blocks `pociag` and `airflow`).
+
+### Definition of done
+
+- Run the checks for every area you touched (`/verify` maps the diff to them) and report their
+  real output; a check you skipped is reported as skipped. UI changes also get `/browser-check`.
+- Contract and schema changes follow `/contract-change` and `/new-migration`.
+- For a non-trivial change, have the `reviewer` agent check the branch before committing.
 
 ### Runtime ports (host)
 
