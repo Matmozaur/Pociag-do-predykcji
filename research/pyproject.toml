@@ -16,8 +16,15 @@ dependencies = [
     "polars>=2.0.0",
     "psycopg[binary]>=3.3.9",
     "scikit-learn>=1.9.1",
+    "torch>=2.11.0",  # CPU build, for the small networks in 03_rolling_training.py
 ]
 
 # Feature engineering and the model code are the predictor service's own.
 [tool.uv.sources]
 pociag-predictor = { path = "../services/python/predictor", editable = true }
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
