@@ -3,7 +3,9 @@
 The artifact directory (exported by research/model_training.py) holds metadata.json and one
 LightGBM text file per booster: six "delay over <edge>" models (kind "ordinal") or one
 "multiclass" model. Optionally, metadata "regression" names one more file: an L1 regression
-booster on the same features, whose output is the delay estimate in minutes.
+booster on the same features, whose output is the delay estimate in minutes. Metadata
+"on_time_kept" is the share of the first range's rows the classifier learned from, if it was
+undersampled: the probabilities are converted back to the real mix with it.
 """
 
 from __future__ import annotations
@@ -64,6 +66,14 @@ def calibrate(probs: Matrix, calibration: Sequence[Mapping[str, Sequence[float]]
     return class_probabilities(mapped)
 
 
+def undo_undersampling(probs: Matrix, kept: float) -> Matrix:
+    """Probabilities for the real mix of delays, from a model that learned from only the share
+    ``kept`` of the rows in the first range."""
+    real = np.array(probs, dtype=np.float64)
+    real[:, 0] /= kept
+    return np.asarray(real / real.sum(axis=1, keepdims=True), dtype=np.float64)
+
+
 def raw_probabilities(
     kind: str, boosters: Sequence[lgb.Booster], x: npt.NDArray[np.float32], threads: int = 0
 ) -> Matrix:
@@ -89,6 +99,9 @@ class DelayModel:
         self.features: list[str] = list(metadata["features"])
         self.categories: Categories = metadata["categories"]
         self.calibration: list[dict[str, list[float]]] | None = metadata.get("calibration")
+        self.on_time_kept = float(metadata.get("on_time_kept", 1.0))
+        if not 0 < self.on_time_kept <= 1:
+            raise ValueError(f"on_time_kept {self.on_time_kept} is not a share of rows")
         expected = 1 if self.kind == "multiclass" else len(CLASS_EDGES)
         if list(metadata["edges"]) != list(CLASS_EDGES):
             raise ValueError(f"model edges {metadata['edges']} differ from {CLASS_EDGES}")
@@ -125,6 +138,8 @@ class DelayModel:
         x = encode(frame, self.features, self.categories)
         # One thread: a request predicts a single row, and requests already run in parallel.
         probs = raw_probabilities(self.kind, self._boosters, x, threads=1)
+        if self.on_time_kept < 1:
+            probs = undo_undersampling(probs, self.on_time_kept)
         if self.calibration:
             probs = calibrate(probs, self.calibration)
         if self._regression is None:

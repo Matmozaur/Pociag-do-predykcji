@@ -173,8 +173,8 @@ during the run. Weather forecasts are stored from `004_weather_daily` on.
 - **Predictor** — the answer comes from two LightGBM models committed in
   `services/python/predictor/model/` (`model_version: lgbm-<last training date>`), trained and
   exported by `research/model_training.py`: an ordinal classifier gives the seven range
-  probabilities, an L1 regression (`regression.txt`) the `expected_delay_min` estimate, which is
-  omitted when the committed model has no such file. Per request it reads the stop's timetable
+  probabilities (trained on fewer on-time arrivals, then converted back to the real mix), an
+  L1 regression (`regression.txt`) the `expected_delay_min` estimate, which is omitted when the committed model has no such file. Per request it reads the stop's timetable
   from the train's latest run (else `schedule_stops`), 28 days of arrivals at the station and of the same carrier and
   number, daily carrier aggregates (cached 10 min) and, if the model uses it, `weather_daily`.
   Delays count up to yesterday; 8–14 days ahead is predicted with the 7-day horizon. The features

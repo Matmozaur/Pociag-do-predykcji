@@ -78,12 +78,17 @@ with app.setup:
     # real one, and weather does not lower the error here (see the results).
     SERVED_REGRESSION = "LightGBM (L1), no weather"
     # About 85% of arrivals are in the first range, so a classifier trained on them as they are
-    # nearly always calls it the most likely one. The served classifier learns from undersampled
-    # rows, where that range is ON_TIME_SHARE. Test rows always keep the real mix.
+    # nearly always calls it the most likely one. One classifier learns from undersampled rows,
+    # where that range is ON_TIME_SHARE; test rows always keep the real mix. It is served with its
+    # probabilities converted back to the real mix.
     ON_TIME_SHARE = 0.60
     NATURAL_CLASSIFIER = "LightGBM ordinal, no weather"
-    SERVED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled"
-    CORRECTED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled, corrected"
+    UNDERSAMPLED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled"
+    SERVED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled, corrected"
+    # The app warns of a delay from this probability of being over 5 min late
+    # (DELAY_RISK_THRESHOLD in DelayPredictionCard.tsx), chosen on the held-out days.
+    RISK_THRESHOLD = 0.30
+    RISK_RULE = f"{SERVED_CLASSIFIER}, warning from {RISK_THRESHOLD:.0%}"
     UNDERSAMPLED_REGRESSION = "LightGBM (L1), no weather, undersampled"
     BASELINES = (
         REFERENCE,
@@ -129,8 +134,8 @@ def _():
     * **Classification:** the probability of each of the seven delay ranges the app shows
       (as before), scored by the ranked probability score (RPS), with the full confusion matrix.
       About 85% of arrivals are in the first range (up to 5 min), so the exported classifier
-      learns from **undersampled** rows, where that range is 60%. The test days are never
-      undersampled.
+      learns from **undersampled** rows, where that range is 60%, and its probabilities are
+      converted back to the real mix. The test days are never undersampled.
 
     One model of each approach, without weather, is exported for the predictor service
     (`research/models/delay_model/`, copied into `services/python/predictor/model/` by hand): the
@@ -470,11 +475,22 @@ def undersample(frame: pl.DataFrame) -> tuple[pl.DataFrame, float]:
 
 
 @app.function
-def undo_undersampling(probs: np.ndarray, kept: float) -> np.ndarray:
-    """Probabilities for the real mix from a model that saw only `kept` of the first range."""
-    real = probs.astype(np.float64)
-    real[:, 0] /= kept
-    return real / real.sum(axis=1, keepdims=True)
+def risk_ranges(probs: np.ndarray) -> np.ndarray:
+    """The range the app points at: the likeliest one over 5 min when the probability of any of
+    them reaches RISK_THRESHOLD, else the first."""
+    return np.where(1 - probs[:, 0] >= RISK_THRESHOLD, probs[:, 1:].argmax(axis=1) + 1, 0)
+
+
+@app.function
+def risk_scores(y: np.ndarray, flagged: np.ndarray) -> dict[str, float | None]:
+    """How a warning of "over 5 min late" does: how often it is given, the share of the late
+    arrivals it finds and the share of warnings that are right."""
+    late = y > 0
+    return {
+        "flagged": float(flagged.mean()),
+        "delays_found": float(flagged[late].mean()),
+        "warnings_right": float(late[flagged].mean()) if flagged.any() else None,
+    }
 
 
 @app.function
@@ -1227,10 +1243,31 @@ def _(
             delay_classes(valid_balanced),
             _columns,
         )
-        _probs[SERVED_CLASSIFIER] = ml.raw_probabilities(
-            "ordinal", ordinal_boosters[SERVED_CLASSIFIER], ml.encode(test, _columns, categories)
+        _raw_valid, _raw_test = (
+            ml.raw_probabilities(
+                "ordinal", ordinal_boosters[SERVED_CLASSIFIER], ml.encode(f, _columns, categories)
+            )
+            for f in (valid, test)
         )
-        _probs[CORRECTED_CLASSIFIER] = undo_undersampling(_probs[SERVED_CLASSIFIER], on_time_kept)
+        _probs[UNDERSAMPLED_CLASSIFIER] = _raw_test
+        _probs[SERVED_CLASSIFIER] = ml.undo_undersampling(_raw_test, on_time_kept)
+    # Which probability of a delay is worth a warning? Judged on the held-out days only.
+    _late_valid = 1 - ml.undo_undersampling(_raw_valid, on_time_kept)[:, 0]
+    risk_thresholds = pl.DataFrame(
+        [
+            {
+                "warning": "undersampled model's most likely range is over 5 min",
+                **risk_scores(_y_valid, _raw_valid.argmax(axis=1) > 0),
+            },
+            *[
+                {
+                    "warning": f"corrected probability of over 5 min is {t:.0%} or more",
+                    **risk_scores(_y_valid, _late_valid >= t),
+                }
+                for t in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50)
+            ],
+        ]
+    )
     class_probs = {name: p.astype(np.float64) for name, p in _probs.items()}
 
     _reference = class_scores(y_test_class, class_probs[CLASS_REFERENCE])["rps"]
@@ -1262,8 +1299,9 @@ def _(
         [
             *[
                 confusion(y_test_class, class_probs[n].argmax(axis=1), n)
-                for n in (SERVED_CLASSIFIER, NATURAL_CLASSIFIER, CORRECTED_CLASSIFIER)
+                for n in (UNDERSAMPLED_CLASSIFIER, NATURAL_CLASSIFIER)
             ],
+            confusion(y_test_class, risk_ranges(class_probs[SERVED_CLASSIFIER]), RISK_RULE),
             confusion(y_test_class, _minutes_range, SERVED_REGRESSION),
         ]
     )
@@ -1276,7 +1314,7 @@ def _(
             "actual_share": np.bincount(y_test_class, minlength=N_CLASSES) / len(y_test_class),
             **{
                 n: class_probs[n].mean(axis=0)
-                for n in (NATURAL_CLASSIFIER, SERVED_CLASSIFIER, CORRECTED_CLASSIFIER)
+                for n in (NATURAL_CLASSIFIER, UNDERSAMPLED_CLASSIFIER, SERVED_CLASSIFIER)
             },
         }
     )
@@ -1292,10 +1330,10 @@ def _(
     weather, against the history baselines; **{CLASS_REFERENCE}** is what the predictor answers
     when its model is missing.
 
-    **{SERVED_CLASSIFIER}** learns from rows where the first range is {ON_TIME_SHARE:.0%}, not
-    its real share. It calls more delays, but its probabilities describe that mix: they overstate
-    delays on real days. **{CORRECTED_CLASSIFIER}** is the same model with its probabilities
-    converted back to the real mix.
+    **{UNDERSAMPLED_CLASSIFIER}** learns from rows where the first range is {ON_TIME_SHARE:.0%},
+    not its real share. It calls more delays, but its probabilities describe that mix: they
+    overstate delays on real days. **{SERVED_CLASSIFIER}** is the same model with its
+    probabilities converted back to the real mix. It is the one the app serves.
 
     **{_best["model"]}** has the lowest RPS: **{_best["rps"]:.4f}**,
     {_best["rps_gain_vs_reference"]:+.1%} against the reference. RPS and log loss: lower is
@@ -1306,6 +1344,12 @@ def _(
             class_summary,
             mo.md("**Mean predicted probability against the actual share** of each range."),
             class_balance,
+            mo.md(f"""
+    **When to warn of a delay.** With real probabilities the first range is nearly always the most
+    likely one, so the app warns from a lower probability of being over 5 min late. On the held-out
+    days, **{RISK_THRESHOLD:.0%}** is right as often as the undersampled model's own calls.
+    """),
+            risk_thresholds,
         ]
     )
     return (
@@ -1315,6 +1359,7 @@ def _(
         class_summary,
         confusions,
         ordinal_boosters,
+        risk_thresholds,
         y_test_class,
     )
 
@@ -1338,7 +1383,7 @@ def _(class_by_horizon, class_summary, confusions):
         )
         .properties(width=480, height=260, title="RPS by forecast horizon (dashed: baselines)")
     )
-    _matrix = confusions.filter(pl.col("model") == SERVED_CLASSIFIER)
+    _matrix = confusions.filter(pl.col("model") == RISK_RULE)
     mo.vstack(
         [
             _lines,
@@ -1346,7 +1391,7 @@ def _(class_by_horizon, class_summary, confusions):
     ### Confusion matrix
 
     Rows are the actual range, columns the predicted one: for the classifiers their
-    most likely range, for **{SERVED_REGRESSION}** the range its minutes fall in. Numbers are test
+    most likely range, for the one with a warning the range the app points at, for **{SERVED_REGRESSION}** the range its minutes fall in. Numbers are test
     forecasts (all horizons), colour the share of the row.
     """),
             alt.vconcat(
@@ -1367,6 +1412,7 @@ def _(
     class_summary,
     feature_columns,
     fit,
+    on_time_kept,
     ordinal_boosters,
     regression_boosters,
     summary,
@@ -1404,7 +1450,7 @@ def _(
                 "features": _features,
                 "categories": {c: categories[c] for c in FEATURE_CATEGORICAL},
                 "calibration": None,
-                "on_time_share_in_training": ON_TIME_SHARE,
+                "on_time_kept": on_time_kept,
                 "regression": {"name": SERVED_REGRESSION, "file": "regression.txt"},
                 "train_dates": [str(fit["arrival_date"].min()), str(fit["arrival_date"].max())],
                 "split": f"{TRAIN_DAYS} days train, {TEST_DAYS} day test, repeated",
@@ -1542,7 +1588,7 @@ def _(by_horizon, class_by_horizon, class_summary, confusions, models, summary, 
     ### Classification: the seven ranges
 
     RPS, log loss and accuracy on the same test forecasts; `rps_gain_vs_reference` against
-    {CLASS_REFERENCE}. Below: RPS per horizon and the full confusion matrix of {SERVED_CLASSIFIER}
+    {CLASS_REFERENCE}. Below: RPS per horizon and the full confusion matrix of {RISK_RULE}
     (rows actual, columns predicted).
     """),
             class_summary.join(
@@ -1552,10 +1598,10 @@ def _(by_horizon, class_by_horizon, class_summary, confusions, models, summary, 
                 on="model",
             ).sort("rps"),
             confusion_chart(
-                confusions.filter(pl.col("model") == SERVED_CLASSIFIER),
-                f"Confusion matrix, {SERVED_CLASSIFIER}",
+                confusions.filter(pl.col("model") == RISK_RULE),
+                f"Confusion matrix, {RISK_RULE}",
             ),
-            confusions.filter(pl.col("model") == SERVED_CLASSIFIER).pivot(
+            confusions.filter(pl.col("model") == RISK_RULE).pivot(
                 "predicted", index="actual", values="count"
             ),
         ]

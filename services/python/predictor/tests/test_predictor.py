@@ -13,7 +13,7 @@ from fakes import STOPS, FakeStore
 
 from pociag_predictor.features import CLASS_EDGES
 from pociag_predictor.main import load_model
-from pociag_predictor.ml import DelayModel
+from pociag_predictor.ml import DelayModel, undo_undersampling
 from pociag_predictor.model import RANGES
 from pociag_predictor.predictor import StopRow, Train, predict, request_row, target_stop
 
@@ -166,3 +166,19 @@ def test_a_model_with_a_regression_part_estimates_minutes(tmp_path: Path) -> Non
     assert minutes is not None
     assert minutes[0] < 15
     assert minutes[1] > 35
+
+    # With a quarter of the on-time rows in training, the answer is for the real mix.
+    (tmp_path / "metadata.json").write_text(
+        json.dumps({**metadata, "on_time_kept": 0.25}), encoding="utf-8"
+    )
+    real, _ = DelayModel.load(tmp_path).predict(
+        pl.DataFrame({"minutes_into_run": [10.0, 90.0], "hour": [8, 8]})
+    )
+    np.testing.assert_allclose(real, undo_undersampling(probs, 0.25))
+
+
+def test_undo_undersampling_restores_the_real_shares() -> None:
+    # 80 on-time and 20 delayed rows; a quarter of the on-time ones kept: 20 and 20.
+    real = undo_undersampling(np.array([[0.5, 0.3, 0.2, 0, 0, 0, 0]]), 0.25)
+
+    np.testing.assert_allclose(real, [[0.8, 0.12, 0.08, 0, 0, 0, 0]])

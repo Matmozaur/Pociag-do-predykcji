@@ -33,7 +33,8 @@ the curated tables; its DB session is read-only.
 - `model/` (beside `src/`) — committed, copied into the image. Do not edit by hand: it is the folder
   `research/model_training.py` exports to `research/models/delay_model/` (six ordinal boosters
   for the ranges, `regression.txt` for the minutes), copied over after a review of the results. Without
-  `regression.txt` the model's answers have no estimate.
+  `regression.txt` the model's answers have no estimate. If the classifier was trained on
+  undersampled rows, metadata `on_time_kept` converts its probabilities back to the real mix.
 - `tests/` — `test_model.py`, `test_features.py`, `test_predictor.py` (loads the committed
   artifact), `test_app.py` (fake store, `fakes.py`), `test_repository_integration.py` (needs
   `POCIAG_TEST_DATABASE_URL`; recreates that DB's `public` schema; checks that serving and

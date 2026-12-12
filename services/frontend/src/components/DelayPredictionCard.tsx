@@ -6,6 +6,7 @@ import { Gauge } from 'lucide-react'
 import {
     api,
     DELAY_PREDICTION_HORIZON_DAYS,
+    type DelayPrediction,
     type DelayRange,
     type ScheduleDetailView,
 } from '@/lib/api'
@@ -30,6 +31,19 @@ const RANGE_COLORS: Record<DelayRange, string> = {
     '40-60': 'bg-orange-500',
     '60-120': 'bg-red-500',
     '120+': 'bg-red-700',
+}
+
+// From this probability of arriving over 5 min late the card warns of a delay. Most trains are on
+// time, so "na czas" stays the most likely range even for risky ones. Chosen on the held-out days of
+// research/model_training.py (RISK_THRESHOLD).
+const DELAY_RISK_THRESHOLD = 0.3
+
+/** The likeliest range over 5 min and the probability of any of them, when that is high enough. */
+function delayRisk(prediction: DelayPrediction): { range: DelayRange; probability: number } | null {
+    const late = prediction.buckets.filter((b) => b.range !== '0-5')
+    const probability = late.reduce((sum, b) => sum + b.probability, 0)
+    if (prediction.is_mock || late.length === 0 || probability < DELAY_RISK_THRESHOLD) return null
+    return { range: late.reduce((a, b) => (b.probability > a.probability ? b : a)).range, probability }
 }
 
 const selectClass =
@@ -69,6 +83,7 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
         staleTime: 5 * 60_000,
     })
     const prediction = predictionQuery.data
+    const risk = prediction ? delayRisk(prediction) : null
 
     return (
         <section aria-labelledby={`${uid}-title`} className="space-y-4 rounded-xl border border-[#2d3148] bg-[#1a1d27] p-4">
@@ -154,13 +169,20 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
                                     </span>
                                 </div>
                             )}
+                            {risk && (
+                                <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                                    Podwyższone ryzyko opóźnienia: <span className="font-semibold">{formatPercent(risk.probability)}</span> szans na
+                                    ponad 5 min, najczęściej {RANGE_LABELS[risk.range].toLowerCase()}.
+                                </p>
+                            )}
                             <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Prawdopodobieństwo przedziałów</p>
                             <ul className="space-y-1.5">
                                 {prediction.buckets.map((b) => {
                                     const isBest = b.range === prediction.most_likely
+                                    const isRisk = b.range === risk?.range
                                     return (
                                         <li key={b.range} className="grid grid-cols-[8.5rem_1fr_3rem] items-center gap-2 text-xs">
-                                            <span className={cn('truncate', isBest ? 'font-semibold text-white' : 'text-slate-400')}>
+                                            <span className={cn('truncate', isBest ? 'font-semibold text-white' : isRisk ? 'font-semibold text-amber-200' : 'text-slate-400')}>
                                                 {RANGE_LABELS[b.range]}
                                             </span>
                                             <span className="h-2 overflow-hidden rounded-full bg-[#222536]">
@@ -169,7 +191,7 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
                                                     style={{ width: `${b.probability * 100}%` }}
                                                 />
                                             </span>
-                                            <span className={cn('text-right tabular-nums', isBest ? 'font-semibold text-white' : 'text-slate-400')}>
+                                            <span className={cn('text-right tabular-nums', isBest ? 'font-semibold text-white' : isRisk ? 'font-semibold text-amber-200' : 'text-slate-400')}>
                                                 {formatPercent(b.probability)}
                                             </span>
                                         </li>
