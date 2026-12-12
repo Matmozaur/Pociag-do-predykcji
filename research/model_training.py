@@ -77,7 +77,14 @@ with app.setup:
     # Both served models leave weather out: training assumes a perfect forecast, serving has a
     # real one, and weather does not lower the error here (see the results).
     SERVED_REGRESSION = "LightGBM (L1), no weather"
-    SERVED_CLASSIFIER = "LightGBM ordinal, no weather"
+    # About 85% of arrivals are in the first range, so a classifier trained on them as they are
+    # nearly always calls it the most likely one. The served classifier learns from undersampled
+    # rows, where that range is ON_TIME_SHARE. Test rows always keep the real mix.
+    ON_TIME_SHARE = 0.60
+    NATURAL_CLASSIFIER = "LightGBM ordinal, no weather"
+    SERVED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled"
+    CORRECTED_CLASSIFIER = "LightGBM ordinal, no weather, undersampled, corrected"
+    UNDERSAMPLED_REGRESSION = "LightGBM (L1), no weather, undersampled"
     BASELINES = (
         REFERENCE,
         "last run, this train at this stop",
@@ -121,8 +128,11 @@ def _():
     * **Regression:** the delay in minutes, scored by MAE.
     * **Classification:** the probability of each of the seven delay ranges the app shows
       (as before), scored by the ranked probability score (RPS), with the full confusion matrix.
+      About 85% of arrivals are in the first range (up to 5 min), so the exported classifier
+      learns from **undersampled** rows, where that range is 60%. The test days are never
+      undersampled.
 
-    The best model of each approach, without weather, is exported for the predictor service
+    One model of each approach, without weather, is exported for the predictor service
     (`research/models/delay_model/`, copied into `services/python/predictor/model/` by hand): the
     app shows the ranges and the minutes estimate. The
     settings are the constants at the top of the file.
@@ -446,6 +456,28 @@ def delay_classes(frame: pl.DataFrame) -> np.ndarray:
 
 
 @app.function
+def undersample(frame: pl.DataFrame) -> tuple[pl.DataFrame, float]:
+    """All delayed rows and as many rows of the first range as make it ON_TIME_SHARE of the
+    result, at most MAX_TRAIN_ROWS in all; and the share of the first range's rows kept."""
+    on_time = ft.delay_class() == 0
+    first, delayed = frame.filter(on_time), frame.filter(~on_time)
+    wanted = round(delayed.height * ON_TIME_SHARE / (1 - ON_TIME_SHARE))
+    kept = min(wanted, first.height)
+    rows = pl.concat([first.sample(kept, seed=SEED), delayed])
+    return rows.sample(min(MAX_TRAIN_ROWS, rows.height), seed=SEED, shuffle=True), kept / max(
+        first.height, 1
+    )
+
+
+@app.function
+def undo_undersampling(probs: np.ndarray, kept: float) -> np.ndarray:
+    """Probabilities for the real mix from a model that saw only `kept` of the first range."""
+    real = probs.astype(np.float64)
+    real[:, 0] /= kept
+    return real / real.sum(axis=1, keepdims=True)
+
+
+@app.function
 def rps_rows(y: np.ndarray, probs: np.ndarray) -> np.ndarray:
     """Ranked probability score per row: squared error of the 6 cumulative probabilities."""
     truth = y[:, None] >= np.arange(1, N_CLASSES)
@@ -454,13 +486,19 @@ def rps_rows(y: np.ndarray, probs: np.ndarray) -> np.ndarray:
 
 @app.function
 def class_scores(y: np.ndarray, probs: np.ndarray) -> dict[str, float]:
-    """RPS (the main metric), log loss, and accuracy of the most likely range; lower is better
-    except for accuracy."""
+    """RPS (the main metric) and log loss of the probabilities: lower is better. The rest is about
+    the most likely range, higher is better: accuracy, the mean recall of the seven ranges, and for
+    "over 5 min" the share of delays found and the share of such forecasts that are right."""
     probs = probs.astype(np.float64)
+    predicted = probs.argmax(axis=1)
+    late, called_late = y > 0, predicted > 0
     return {
         "rps": float(rps_rows(y, probs).mean()),
         "log_loss": float(-np.log(np.clip(probs[np.arange(len(y)), y], 1e-12, None)).mean()),
-        "accuracy": float((probs.argmax(axis=1) == y).mean()),
+        "accuracy": float((predicted == y).mean()),
+        "mean_recall": float(np.mean([(predicted[y == k] == k).mean() for k in np.unique(y)])),
+        "delays_found": float(called_late[late].mean()),
+        "delay_calls_right": float(late[called_late].mean()) if called_late.any() else None,
     }
 
 
@@ -649,6 +687,9 @@ def _():
     train_median = float(_train["delay_min"].median())
     valid = _dataset.filter(pl.col("role") == "train, held out")
     fit = _dataset.filter(pl.col("role") == "train")
+    # Undersampled copies: one to learn from, one of the held-out days to stop training on.
+    fit_balanced, on_time_kept = undersample(fit)
+    valid_balanced, _ = undersample(valid)
     if fit.height > MAX_TRAIN_ROWS:
         fit = fit.sample(MAX_TRAIN_ROWS, seed=SEED)
     mo.stop(
@@ -699,14 +740,28 @@ def _():
 
     Models learn from {fit.height:,} rows sampled from the training days (at most
     {MAX_TRAIN_ROWS:,}). {valid.height:,} rows on {len(_held_out_days)} held-out days steer
-    training. {test.height:,} rows are scored. The training median delay is
+    training. The undersampled training set has {fit_balanced.height:,} rows: all delayed rows
+    and {on_time_kept:.0%} of those up to 5 min, which are
+    {fit_balanced.select((ft.delay_class() == 0).mean()).item():.0%} of it.
+    {test.height:,} rows are scored, in their real mix. The training median delay is
     {train_median:.0f} min.
     """),
             _chart,
             blocks,
         ]
     )
-    return DATA_DIR, blocks, categories, fit, test, train_median, valid
+    return (
+        DATA_DIR,
+        blocks,
+        categories,
+        fit,
+        fit_balanced,
+        on_time_kept,
+        test,
+        train_median,
+        valid,
+        valid_balanced,
+    )
 
 
 @app.cell
@@ -742,7 +797,17 @@ def _(fit):
 
 
 @app.cell
-def _(categories, feature_columns, fit, test, train_median, valid, weather_columns):
+def _(
+    categories,
+    feature_columns,
+    fit,
+    fit_balanced,
+    test,
+    train_median,
+    valid,
+    valid_balanced,
+    weather_columns,
+):
     _y_fit, _y_valid = (f["delay_min"].to_numpy().astype(np.float64) for f in (fit, valid))
     _x_fit, _x_valid, _x_test = (
         ml.encode(f, feature_columns, categories) for f in (fit, valid, test)
@@ -769,6 +834,19 @@ def _(categories, feature_columns, fit, test, train_median, valid, weather_colum
                 .with_columns(share=pl.col("gain") / pl.col("gain").sum())
                 .sort("gain", descending=True)
             )
+    # The same model on the undersampled rows, to see what that does to the minutes.
+    _columns = _variants[SERVED_REGRESSION]
+    _booster = train_lightgbm(
+        ml.encode(fit_balanced, _columns, categories),
+        fit_balanced["delay_min"].to_numpy().astype(np.float64),
+        ml.encode(valid_balanced, _columns, categories),
+        valid_balanced["delay_min"].to_numpy().astype(np.float64),
+        _columns,
+    )
+    _iterations[UNDERSAMPLED_REGRESSION] = _booster.best_iteration
+    _preds[UNDERSAMPLED_REGRESSION] = _booster.predict(
+        ml.encode(test, _columns, categories), num_iteration=_booster.best_iteration
+    )
     with mo.status.spinner(title="Training the decision tree"):
         _tree, _medians, tree_depths = train_tree(_x_fit, _y_fit, _x_valid, _y_valid)
         _preds["decision tree"] = tree_predict(_tree, _medians, _x_test)
@@ -1108,7 +1186,19 @@ def _(best_name, blocks, by_day, importance, summary):
 
 
 @app.cell
-def _(categories, feature_columns, fit, preds_trees, test, valid, weather_columns):
+def _(
+    DATA_DIR,
+    categories,
+    feature_columns,
+    fit,
+    fit_balanced,
+    on_time_kept,
+    preds_trees,
+    test,
+    valid,
+    valid_balanced,
+    weather_columns,
+):
     _y_fit, _y_valid = delay_classes(fit), delay_classes(valid)
     y_test_class = delay_classes(test)
     _x_fit, _x_valid, _x_test = (
@@ -1117,7 +1207,7 @@ def _(categories, feature_columns, fit, preds_trees, test, valid, weather_column
     _probs = {name: predict(test) for name, predict in class_baselines(_y_fit).items()}
     _variants = {
         "LightGBM ordinal": feature_columns,
-        SERVED_CLASSIFIER: [c for c in feature_columns if c not in weather_columns],
+        NATURAL_CLASSIFIER: [c for c in feature_columns if c not in weather_columns],
     }
     ordinal_boosters = {}
     for _name in mo.status.progress_bar(list(_variants), title="Training the classifiers"):
@@ -1128,6 +1218,19 @@ def _(categories, feature_columns, fit, preds_trees, test, valid, weather_column
         )
         ordinal_boosters[_name] = train_ordinal(_fit_x, _y_fit, _valid_x, _y_valid, _columns)
         _probs[_name] = ml.raw_probabilities("ordinal", ordinal_boosters[_name], _test_x)
+    with mo.status.spinner(title="Training the classifier on undersampled rows"):
+        _columns = _variants[NATURAL_CLASSIFIER]
+        ordinal_boosters[SERVED_CLASSIFIER] = train_ordinal(
+            ml.encode(fit_balanced, _columns, categories),
+            delay_classes(fit_balanced),
+            ml.encode(valid_balanced, _columns, categories),
+            delay_classes(valid_balanced),
+            _columns,
+        )
+        _probs[SERVED_CLASSIFIER] = ml.raw_probabilities(
+            "ordinal", ordinal_boosters[SERVED_CLASSIFIER], ml.encode(test, _columns, categories)
+        )
+        _probs[CORRECTED_CLASSIFIER] = undo_undersampling(_probs[SERVED_CLASSIFIER], on_time_kept)
     class_probs = {name: p.astype(np.float64) for name, p in _probs.items()}
 
     _reference = class_scores(y_test_class, class_probs[CLASS_REFERENCE])["rps"]
@@ -1157,20 +1260,27 @@ def _(categories, feature_columns, fit, preds_trees, test, valid, weather_column
     _minutes_range = (_minutes[:, None] > np.array(EDGES)).sum(axis=1)
     confusions = pl.concat(
         [
-            confusion(
-                y_test_class, class_probs[SERVED_CLASSIFIER].argmax(axis=1), SERVED_CLASSIFIER
-            ),
+            *[
+                confusion(y_test_class, class_probs[n].argmax(axis=1), n)
+                for n in (SERVED_CLASSIFIER, NATURAL_CLASSIFIER, CORRECTED_CLASSIFIER)
+            ],
             confusion(y_test_class, _minutes_range, SERVED_REGRESSION),
         ]
     )
+    confusions.write_parquet(DATA_DIR / "training_confusion.parquet")
+    class_summary.write_parquet(DATA_DIR / "training_class_summary.parquet")
     # Do the probabilities match how often each range happens?
     class_balance = pl.DataFrame(
         {
             "range": list(RANGES),
             "actual_share": np.bincount(y_test_class, minlength=N_CLASSES) / len(y_test_class),
-            "mean_predicted_probability": class_probs[SERVED_CLASSIFIER].mean(axis=0),
+            **{
+                n: class_probs[n].mean(axis=0)
+                for n in (NATURAL_CLASSIFIER, SERVED_CLASSIFIER, CORRECTED_CLASSIFIER)
+            },
         }
     )
+    class_balance.write_parquet(DATA_DIR / "training_class_balance.parquet")
     _best = class_summary.filter(~pl.col("model").is_in(CLASS_BASELINES)).row(0, named=True)
     mo.vstack(
         [
@@ -1182,12 +1292,19 @@ def _(categories, feature_columns, fit, preds_trees, test, valid, weather_column
     weather, against the history baselines; **{CLASS_REFERENCE}** is what the predictor answers
     when its model is missing.
 
+    **{SERVED_CLASSIFIER}** learns from rows where the first range is {ON_TIME_SHARE:.0%}, not
+    its real share. It calls more delays, but its probabilities describe that mix: they overstate
+    delays on real days. **{CORRECTED_CLASSIFIER}** is the same model with its probabilities
+    converted back to the real mix.
+
     **{_best["model"]}** has the lowest RPS: **{_best["rps"]:.4f}**,
     {_best["rps_gain_vs_reference"]:+.1%} against the reference. RPS and log loss: lower is
-    better; accuracy is the share of test forecasts whose most likely range was right.
+    better. The other columns judge only the most likely range: `accuracy`, `mean_recall` (the
+    average over the seven ranges), `delays_found` (of the arrivals over 5 min late, the share
+    forecast over 5) and `delay_calls_right` (of the forecasts over 5, the share that were).
     """),
             class_summary,
-            mo.md("**Predicted against actual shares** of each range (" + SERVED_CLASSIFIER + ")."),
+            mo.md("**Mean predicted probability against the actual share** of each range."),
             class_balance,
         ]
     )
@@ -1228,15 +1345,15 @@ def _(class_by_horizon, class_summary, confusions):
             mo.md(f"""
     ### Confusion matrix
 
-    Rows are the actual range, columns the predicted one: for **{SERVED_CLASSIFIER}** its most
-    likely range, for **{SERVED_REGRESSION}** the range its minutes fall in. Numbers are test
+    Rows are the actual range, columns the predicted one: for the classifiers their
+    most likely range, for **{SERVED_REGRESSION}** the range its minutes fall in. Numbers are test
     forecasts (all horizons), colour the share of the row.
     """),
-            alt.hconcat(
-                confusion_chart(_matrix, SERVED_CLASSIFIER),
-                confusion_chart(
-                    confusions.filter(pl.col("model") == SERVED_REGRESSION), SERVED_REGRESSION
-                ),
+            alt.vconcat(
+                *[
+                    confusion_chart(confusions.filter(pl.col("model") == n), n)
+                    for n in confusions["model"].unique(maintain_order=True)
+                ]
             ),
             _matrix.pivot("predicted", index="actual", values="count"),
         ]
@@ -1287,6 +1404,7 @@ def _(
                 "features": _features,
                 "categories": {c: categories[c] for c in FEATURE_CATEGORICAL},
                 "calibration": None,
+                "on_time_share_in_training": ON_TIME_SHARE,
                 "regression": {"name": SERVED_REGRESSION, "file": "regression.txt"},
                 "train_dates": [str(fit["arrival_date"].min()), str(fit["arrival_date"].max())],
                 "split": f"{TRAIN_DAYS} days train, {TEST_DAYS} day test, repeated",

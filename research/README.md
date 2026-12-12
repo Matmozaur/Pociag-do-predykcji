@@ -23,7 +23,9 @@ and `sync_weather` stores the same values for serving.
 ## The predictor's model
 
 `model_training.py` also trains the classification approach (the seven delay ranges the app
-shows, LightGBM ordinal, scored by RPS with a confusion matrix) and exports the served pair, both
+shows, LightGBM ordinal, scored by RPS with a confusion matrix). The exported classifier learns
+from undersampled rows, where arrivals up to 5 min late are 60% instead of about 85%: it calls more
+delays, but its probabilities overstate them on real days. The notebook exports the served pair, both
 without weather, to `models/delay_model/` (git-ignored): six ordinal boosters for the ranges and
 `regression.txt` (LightGBM L1) for `expected_delay_min`. After a review of the results, replace
 `services/python/predictor/model/` with that folder, run `make predictor-test` and commit it.
