@@ -18,8 +18,8 @@ The service's facts are in `services/python/predictor/CLAUDE.md`, and the traini
 
 - The predictor reads PostgreSQL through a read-only session. It never writes.
 - `model/` is the folder `research/model_training.py` exports to `research/models/delay_model/`
-  (ordinal boosters for the ranges, `regression.txt` for the minutes), copied over after a review;
-  settings deny hand edits.
+  (ordinal boosters for the ranges, `regression.txt` for the minutes), copied over after a review.
+  Never edit it by hand.
 - `features.py` and `arrivals.py` are shared with training. Changing them changes the model's
   inputs, so retrain and commit the new `model/` in the same change.
   `test_repository_integration.py` checks that serving and training agree.
