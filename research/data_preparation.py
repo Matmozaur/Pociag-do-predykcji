@@ -22,6 +22,10 @@ def _():
     DATA_DIR = mo.notebook_dir() / "data"
     CSV_PATH = DATA_DIR / "delays.csv"
     DB_ENV = "POCIAG_RESEARCH_DATABASE_URL"
+    # Arrivals per source that become dataset rows (each with all 7 horizons). Every arrival still
+    # counts as history; the sample only bounds the size of the dataset.
+    MAX_ARRIVALS_PER_SOURCE = 600_000
+    SEED = 42
     SOURCES = ["board_2022", "plk_db"]
     SOURCE_COLOR = alt.Color(
         "source:N",
@@ -34,6 +38,8 @@ def _():
         CSV_PATH,
         DATA_DIR,
         DB_ENV,
+        MAX_ARRIVALS_PER_SOURCE,
+        SEED,
         SOURCE_COLOR,
         alt,
         ar,
@@ -51,7 +57,7 @@ def _():
 @app.cell
 def _(mo):
     mo.md(r"""
-    # Train delays: exploration and training dataset
+    # Train delays: data preparation
 
     Two sources are combined into one table with **one row per scheduled arrival of a train at a
     station**:
@@ -61,8 +67,9 @@ def _(mo):
     | `board_2022` | `data/delays.csv`: station arrival boards, snapshotted every 5 minutes in May 2022 |
     | `plk_db` | optional: the delay history the project's Airflow collects from PLK into PostgreSQL |
 
-    Weather comes from NOAA's GFS forecast archive. The output is `data/training_dataset.parquet`, which
-    `02_delay_model.py` trains on.
+    Weather comes from NOAA's GFS forecast archive. The output is `data/training_dataset.parquet`: one
+    row per arrival and forecast horizon (1–7 days), which `model_training.py` splits, trains on and
+    evaluates.
     """)
     return
 
@@ -579,12 +586,13 @@ def _(SOURCE_COLOR, alt, arrivals, ft, mo, pl):
     mo.vstack(
         [
             mo.md(f"""
-    ### Target classes
+    ### How delays are distributed
 
-    The classes are very imbalanced: **{_on_time.min():.0%}–{_on_time.max():.0%}** of arrivals are on
-    time and the long-delay classes are rare. The model should therefore output **probabilities** and
-    be judged on them; accuracy would reward always answering "on time". The chart shows the six
-    delayed classes; the table also has "on time".
+    The target is the arrival delay in minutes, judged by **mean absolute error**. Delays are very
+    skewed: **{_on_time.min():.0%}–{_on_time.max():.0%}** of arrivals are within 5 minutes and long
+    delays are rare, so a forecast that minimises absolute error predicts the median, close to "on
+    time", unless the inputs point to a delay. The chart shows the six delay ranges the api uses
+    above 5 minutes; the table also has "up to 5 min".
     """),
             _chart,
             _classes.pivot("source", index=["delay_class", "label"], values="share"),
@@ -832,25 +840,25 @@ def _(mo):
     mo.md(r"""
     ## 5. Weather
 
-    The **forecast** for 16 voivodeship capitals every 6 hours, aggregated to **one row per day for
-    the whole country** (mean and extreme temperatures, rain, snow, humidity, wind gusts, share of
-    wet cities). A forecast made days ahead only has forecast weather, so each date gets one row per
-    horizon 1–7: its values in the 00 UTC run of *date − (horizon − 1)*. The charts below use
-    horizon 1. Source: NOAA GFS 1° (public domain). Cached in `data/weather_pl_gfs.csv`.
+    The weather of 16 voivodeship capitals every 6 hours, aggregated to **one row per day for the
+    whole country** (mean and extreme temperatures, rain, snow, humidity, wind gusts, share of wet
+    cities). **For now the weather forecast is assumed perfect:** every horizon gets the same values
+    for a date, those of the 00 UTC run of that date (0–24 h ahead, the closest the archive gets to
+    what happened). A model trained on this shows the most weather can add; in service a forecast 7
+    days ahead is less accurate. Source: NOAA GFS 1° (public domain). Cached in
+    `data/weather_pl_gfs.csv`.
     """)
     return
 
 
 @app.cell
-def _(DATA_DIR, arrivals, ft, pl, wx):
+def _(DATA_DIR, arrivals, wx):
+    # Perfect forecast: the same-day run for every horizon, so the column is dropped and the
+    # features join weather on the date alone.
     weather = wx.load(
-        [
-            (_day, _horizon)
-            for _day in arrivals["arrival_date"].unique()
-            for _horizon in range(1, ft.MAX_HORIZON + 1)
-        ],
+        [(_day, 1) for _day in arrivals["arrival_date"].unique()],
         DATA_DIR / "weather_pl_gfs.csv",
-    )
+    ).drop("horizon_days")
     assert weather.null_count().sum_horizontal().item() == 0, "weather is incomplete"
     weather
     return (weather,)
@@ -859,7 +867,7 @@ def _(DATA_DIR, arrivals, ft, pl, wx):
 @app.cell
 def _(SOURCE_COLOR, alt, ft, late_stats, mo, pl, weather):
     _daily = late_stats("arrival_date").join(
-        weather.filter(pl.col("horizon_days") == 1).rename({"date": "arrival_date"}),
+        weather.rename({"date": "arrival_date"}),
         on="arrival_date",
     )
     _correlations = pl.concat(
@@ -906,47 +914,44 @@ def _(SOURCE_COLOR, alt, ft, late_stats, mo, pl, weather):
 
 
 @app.cell
-def _(mo):
-    mo.md(r"""
+def _(MAX_ARRIVALS_PER_SOURCE, mo):
+    mo.md(rf"""
     ## 6. Final dataset
 
-    Each arrival gets one **forecast horizon** `horizon_days` drawn uniformly from 1–7: the
-    prediction is made that many days ahead, so its `h_*` history features use only delays observed
-    on or before *arrival date − horizon*. One model trained on all horizons can then answer any of
-    them, and metrics can be split by horizon.
+    **One row per arrival and forecast horizon.** A forecast made `horizon_days` = *h* days ahead
+    (1–7) knows the delays observed on or before *arrival date − h*, of this train and, as daily
+    aggregates, of its station, its carrier and the whole network. The `h_*` features stop there;
+    the as-of day counts whole. Weather is the perfect forecast above.
 
-    **Splits are by time**: the most recent days of the newest source are the test set, the days just
-    before them are for validation, and everything earlier is training.
+    * **Every sampled arrival gets all seven horizons**, so each horizon is scored on the same
+      arrivals and the error can be compared across horizons. Up to
+      {MAX_ARRIVALS_PER_SOURCE:,} arrivals per source become rows; all arrivals still count as
+      history.
+    * **No split here.** `model_training.py` splits by arrival date, so the seven rows of one
+      arrival (`arrival_id`) always land on the same side.
+    * **Train type and provider:** `carrier` is the provider (PLK carrier code, e.g. IC = PKP
+      Intercity, PR = Polregio, KM = Koleje Mazowieckie), `category` the commercial category (IC,
+      TLK, R, Os, …) and `train_type` the group derived from both (long distance, regional,
+      suburban, replacement bus, …). All three are model inputs.
     """)
     return
 
 
 @app.cell
-def _(arrivals, ft, np, weather):
-    _rows = arrivals.with_columns(
-        horizon_days=np.random.default_rng(42)
-        .integers(1, ft.MAX_HORIZON + 1, size=arrivals.height)
-        .astype(np.int8)
+def _(MAX_ARRIVALS_PER_SOURCE, SEED, arrivals, ft, pl, weather):
+    _daily = ft.daily_from_arrivals(arrivals)  # every arrival is history, sampled or not
+    _targets = pl.concat(
+        _part.sample(min(MAX_ARRIVALS_PER_SOURCE, _part.height), seed=SEED)
+        for _part in arrivals.with_row_index("arrival_id").partition_by("source")
     )
-    featured = ft.build_features(_rows, ft.daily_from_arrivals(arrivals), weather)
-    return (featured,)
-
-
-@app.cell
-def _(featured, ft, pl):
-    _newest = featured.sort("arrival_date")["source"][-1]
-    _days = featured.filter(pl.col("source") == _newest)["arrival_date"].unique().sort().to_list()
-    _n = max(2, min(5, round(0.2 * len(_days))))
-    test_days, valid_days = _days[-_n:], _days[-2 * _n : -_n]
-    dataset = featured.with_columns(
-        delay_class=ft.delay_class(),
-        split=pl.when(pl.col("arrival_date").is_in(test_days))
-        .then(pl.lit("test"))
-        .when(pl.col("arrival_date").is_in(valid_days))
-        .then(pl.lit("valid"))
-        .otherwise(pl.lit("train")),
+    # One horizon at a time keeps the history joins small.
+    dataset = pl.concat(
+        ft.build_features(
+            _targets.with_columns(horizon_days=pl.lit(_horizon, dtype=pl.Int8)), _daily, weather
+        )
+        for _horizon in range(1, ft.MAX_HORIZON + 1)
     )
-    assert dataset.filter(pl.col("split") == "train")["arrival_date"].max() < min(valid_days)
+    assert (dataset.group_by("arrival_id").len()["len"] == ft.MAX_HORIZON).all()
     return (dataset,)
 
 
@@ -973,38 +978,53 @@ def _(arrivals, dataset, dt, mo, pl):
 
 
 @app.cell
-def _(dataset, mo, pl):
-    _splits = (
-        dataset.group_by("split", "source")
+def _(dataset, ft, mo, pl):
+    _sources = (
+        dataset.group_by("source")
         .agg(
             days=pl.col("arrival_date").n_unique(),
             first=pl.col("arrival_date").min(),
             last=pl.col("arrival_date").max(),
+            arrivals=pl.col("arrival_id").n_unique(),
             rows=pl.len(),
-            late_5=(pl.col("delay_min") > 5).mean(),
-            late_20=(pl.col("delay_min") > 20).mean(),
         )
         .sort("first")
     )
     _history = (
-        dataset.group_by("split", "horizon_days")
+        dataset.group_by("source", "horizon_days")
         .agg(
             same_train_and_stop=(pl.col("h_svc_stop_28d_n") > 0).mean(),
             same_station_last_7d=(pl.col("h_station_7d_n") > 0).mean(),
             last_run_known=pl.col("h_last_svc_stop_mean_delay").is_not_null().mean(),
+            last_run_age_days=pl.col("h_last_svc_stop_age_days").mean(),
         )
-        .sort("split", "horizon_days")
+        .sort("source", "horizon_days")
+    )
+    # One row per arrival: the horizon does not change the arrival.
+    _types = (
+        dataset.filter(pl.col("horizon_days") == 1)
+        .group_by("source", "train_type", "carrier")
+        .agg(
+            arrivals=pl.len(),
+            median_delay_min=pl.col("delay_min").median(),
+            mean_abs_delay_min=pl.col("delay_min").abs().mean(),
+            late_5=(pl.col("delay_min") > 5).mean(),
+        )
+        .sort("source", "arrivals", descending=[False, True])
     )
     mo.vstack(
         [
-            mo.md("### Splits"),
-            _splits,
+            mo.md("### Sources"),
+            _sources,
             mo.md(
-                "### How often history exists (share of rows)\n"
-                "Gaps in collection and the first days of each source leave rows without history; "
-                "the model receives those features as missing."
+                "### How much history each horizon has (share of rows)\n"
+                f"The further ahead, the older the known delays: a {ft.MAX_HORIZON}-day forecast "
+                "has no run of the last week. Gaps in collection and the first days of each source "
+                "leave rows without history; the model receives those features as missing."
             ),
             _history,
+            mo.md("### Train type and provider (`train_type`, `carrier`)"),
+            _types,
         ]
     )
     return
@@ -1017,12 +1037,12 @@ def _(DATA_DIR, arrivals, dataset, ft, mo, pl):
     dataset.write_parquet(DATA_DIR / "training_dataset.parquet", compression="zstd")
     _groups = {
         "identifiers": [
-            "source", "run_date", "arrival_date", "scheduled_arrival", "service_key",
-            "train_number", "train_name", "route", "observed_date", "asof_date", "identity",
+            "arrival_id", "source", "run_date", "arrival_date", "scheduled_arrival",
+            "service_key", "train_number", "train_name", "route", "observed_date", "asof_date",
+            "identity",
         ],
-        "target": ["delay_min", "delay_class"],
-        "split": ["split"],
-        "categorical features": [c for c in ft.CATEGORICAL_FEATURES if c != "source"] + ["source"],
+        "target (minutes)": ["delay_min"],
+        "categorical, incl. provider and train type": list(ft.CATEGORICAL_FEATURES),
         "schedule and calendar": [*ft.SCHEDULE_FEATURES, *ft.SEASONAL_FEATURES],
         "history (h_*)": ft.history_columns(dataset.columns),
         "weather (w_*)": ft.weather_columns(dataset.columns),
@@ -1033,8 +1053,9 @@ def _(DATA_DIR, arrivals, dataset, ft, mo, pl):
         [
             mo.md(
                 f"## Saved\n\n`data/training_dataset.parquet`: **{dataset.height:,} rows × "
-                f"{dataset.width} columns**.\n\n`data/arrivals.parquet`: the cleaned arrivals, used "
-                "to build features for future dates."
+                f"{dataset.width} columns**, {ft.MAX_HORIZON} per arrival.\n\n"
+                "`data/arrivals.parquet`: the cleaned arrivals; `model_training.py` builds its "
+                "daily series from them."
             ),
             pl.DataFrame(
                 {
@@ -1057,7 +1078,7 @@ def _(mo):
       winter, summer heat and holiday peaks are unseen. Month and day-of-year are stored but the
       model ignores them until the data covers a year.
     * **Weather has one value per day** for the whole country, so its effect is barely identifiable
-      from this many days.
+      from this many days. It is also **assumed perfectly forecast** at every horizon.
     * **Different measurement.** 2022 delays are what station boards showed at 95 stations; 2026
       delays are PLK's confirmed actual arrivals at every stop. `source` is a feature for that reason.
     * **Four and a half years apart.** Train numbers and timetables changed. History features look
