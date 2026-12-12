@@ -4,9 +4,10 @@ Internal FastAPI service called only by the Go api (`PREDICTOR_URL`). Contract:
 `specs/openapi/predictor.yml`; how the api uses it: `docs/architecture.md` (Serving).
 
 For a train (route), a stop and an operating date it returns the probability of each of the seven
-arrival delay ranges, from the LightGBM model in `model/`. If the model cannot be loaded or fails:
-the share of the route's confirmed arrivals at that stop over the last 7 operating dates; an
-unknown train or stop, or no such arrival → a fixed placeholder with `is_mock: true`. It only reads
+arrival delay ranges and an estimate in minutes (`expected_delay_min`), from the LightGBM models in
+`model/`. If the model cannot be loaded or fails: the share of the route's confirmed arrivals at
+that stop over the last 7 operating dates, and their median; an unknown train or stop, or no such
+arrival → a fixed placeholder with `is_mock: true` and no estimate. It only reads
 the curated tables; its DB session is read-only.
 
 ## Layout (`src/pociag_predictor/`)
@@ -22,8 +23,10 @@ the curated tables; its DB session is read-only.
 - `app.py` — `create_app(store, clock, model)`: `/healthz`, `/readyz` (DB ping),
   `POST /v1/predict-delay`.
 - `main.py` — `build_app()` for `uvicorn --factory`; `tracing.py` — OTLP as `pociag.predictor`.
-- `model/` (beside `src/`) — written by `research/02_delay_model.py`, committed, copied into the
-  image. Do not edit by hand.
+- `model/` (beside `src/`) — committed, copied into the image. Do not edit by hand: it is the folder
+  `research/model_training.py` exports to `research/models/delay_model/` (six ordinal boosters
+  for the ranges, `regression.txt` for the minutes), copied over after a review of the results. Without
+  `regression.txt` the model's answers have no estimate.
 - `tests/` — `test_model.py`, `test_features.py`, `test_predictor.py` (loads the committed
   artifact), `test_app.py` (fake store, `fakes.py`), `test_repository_integration.py` (needs
   `POCIAG_TEST_DATABASE_URL`; recreates that DB's `public` schema; checks that serving and

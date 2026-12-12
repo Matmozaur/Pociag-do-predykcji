@@ -1,8 +1,9 @@
 """The trained delay model: encoding its inputs and turning its output into class probabilities.
 
-The artifact directory (written by research/02_delay_model.py) holds metadata.json and one
+The artifact directory (exported by research/model_training.py) holds metadata.json and one
 LightGBM text file per booster: six "delay over <edge>" models (kind "ordinal") or one
-"multiclass" model.
+"multiclass" model. Optionally, metadata "regression" names one more file: an L1 regression
+booster on the same features, whose output is the delay estimate in minutes.
 """
 
 from __future__ import annotations
@@ -77,7 +78,12 @@ def raw_probabilities(
 class DelayModel:
     """A saved model, ready to predict from the frame `features.build_features` returns."""
 
-    def __init__(self, metadata: Mapping[str, Any], boosters: Sequence[lgb.Booster]) -> None:
+    def __init__(
+        self,
+        metadata: Mapping[str, Any],
+        boosters: Sequence[lgb.Booster],
+        regression: lgb.Booster | None = None,
+    ) -> None:
         self.version = str(metadata["version"])
         self.kind = str(metadata["kind"])
         self.features: list[str] = list(metadata["features"])
@@ -88,23 +94,30 @@ class DelayModel:
             raise ValueError(f"model edges {metadata['edges']} differ from {CLASS_EDGES}")
         if len(boosters) != expected:
             raise ValueError(f"{self.kind} model needs {expected} boosters, got {len(boosters)}")
-        for booster in boosters:
+        for booster in [*boosters, *([regression] if regression else [])]:
             if booster.feature_name() != self.features:
                 raise ValueError("booster features differ from the metadata")
         self._boosters = list(boosters)
+        self._regression = regression
 
     @classmethod
     def load(cls, directory: Path) -> DelayModel:
         metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
         files = sorted(directory.glob("booster_*.txt"))
-        return cls(metadata, [lgb.Booster(model_file=str(f)) for f in files])
+        regression = metadata.get("regression")
+        return cls(
+            metadata,
+            [lgb.Booster(model_file=str(f)) for f in files],
+            lgb.Booster(model_file=str(directory / regression["file"])) if regression else None,
+        )
 
     @property
     def uses_weather(self) -> bool:
         return any(name.startswith("w_") for name in self.features)
 
-    def predict(self, featured: pl.DataFrame) -> Matrix:
-        """(n, 7) class probabilities. A feature column that is absent counts as missing."""
+    def predict(self, featured: pl.DataFrame) -> tuple[Matrix, npt.NDArray[np.float64] | None]:
+        """(n, 7) class probabilities, and the (n,) delay estimates in minutes when the model has
+        a regression part. A feature column that is absent counts as missing."""
         missing = [c for c in self.features if c not in featured.columns]
         if any(not c.startswith("w_") for c in missing):
             raise ValueError(f"missing features: {missing}")
@@ -112,4 +125,9 @@ class DelayModel:
         x = encode(frame, self.features, self.categories)
         # One thread: a request predicts a single row, and requests already run in parallel.
         probs = raw_probabilities(self.kind, self._boosters, x, threads=1)
-        return calibrate(probs, self.calibration) if self.calibration else probs
+        if self.calibration:
+            probs = calibrate(probs, self.calibration)
+        if self._regression is None:
+            return probs, None
+        minutes = np.asarray(self._regression.predict(x, num_threads=1), dtype=np.float64)
+        return probs, minutes

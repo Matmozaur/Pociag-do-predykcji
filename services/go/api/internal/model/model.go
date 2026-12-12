@@ -153,7 +153,9 @@ type DelayPrediction struct {
 	MostLikely   string           `json:"most_likely"`
 	ModelVersion string           `json:"model_version"`
 	IsMock       bool             `json:"is_mock"`
-	GeneratedAt  time.Time        `json:"generated_at"`
+	// ExpectedDelayMin is the predictor's estimate in minutes; nil when it has none.
+	ExpectedDelayMin *float64  `json:"expected_delay_min,omitempty"`
+	GeneratedAt      time.Time `json:"generated_at"`
 }
 
 // ── Trains ────────────────────────────────────────────────────────────────────

@@ -35,6 +35,12 @@ const RANGE_COLORS: Record<DelayRange, string> = {
 const selectClass =
     'w-full rounded-lg border border-[#2d3148] bg-[#222536] px-2 py-1.5 text-sm text-slate-100 transition-colors focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500'
 
+/** The minutes estimate, rounded; an early or on-time arrival reads as on time. */
+function formatEstimate(minutes: number): string {
+    const rounded = Math.round(minutes)
+    return rounded <= 0 ? 'Na czas' : `${rounded} min`
+}
+
 function formatPercent(p: number): string {
     const pct = p * 100
     return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
@@ -140,6 +146,15 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
                                 Opóźnienie przyjazdu do <span className="text-slate-300">{prediction.to.station_name}</span>{' '}
                                 (planowo {prediction.to.time}) dla odjazdu z {prediction.from.station_name} o {prediction.from.time}.
                             </p>
+                            {prediction.expected_delay_min !== undefined && (
+                                <div className="flex items-baseline justify-between gap-2 rounded-lg bg-[#222536] px-3 py-2">
+                                    <span className="text-xs text-slate-400">Szacowane opóźnienie</span>
+                                    <span className="text-lg font-semibold tabular-nums text-white">
+                                        {formatEstimate(prediction.expected_delay_min)}
+                                    </span>
+                                </div>
+                            )}
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Prawdopodobieństwo przedziałów</p>
                             <ul className="space-y-1.5">
                                 {prediction.buckets.map((b) => {
                                     const isBest = b.range === prediction.most_likely

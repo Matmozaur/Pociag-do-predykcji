@@ -65,15 +65,16 @@ func (s *Service) DelayPrediction(ctx context.Context, trainID int64, date time.
 	}
 
 	view := &model.DelayPrediction{
-		RouteID:      train.ID,
-		TrainName:    trainName(train),
-		Date:         date.Format(time.DateOnly),
-		From:         model.ScheduleEndpoint{StationName: fromStop.StationName, StationExternalID: fromStop.StationID},
-		To:           model.ScheduleEndpoint{StationName: toStop.StationName, StationExternalID: toStop.StationID},
-		Buckets:      make([]model.DelayBucket, 0, len(prediction.Buckets)),
-		ModelVersion: p.ModelVersion,
-		IsMock:       p.IsMock,
-		GeneratedAt:  s.now().UTC(),
+		RouteID:          train.ID,
+		TrainName:        trainName(train),
+		Date:             date.Format(time.DateOnly),
+		From:             model.ScheduleEndpoint{StationName: fromStop.StationName, StationExternalID: fromStop.StationID},
+		To:               model.ScheduleEndpoint{StationName: toStop.StationName, StationExternalID: toStop.StationID},
+		Buckets:          make([]model.DelayBucket, 0, len(prediction.Buckets)),
+		ModelVersion:     p.ModelVersion,
+		IsMock:           p.IsMock,
+		ExpectedDelayMin: p.ExpectedDelayMin,
+		GeneratedAt:      s.now().UTC(),
 	}
 	if t := offsetClock(fromStop.Departure); t != nil {
 		view.From.Time = *t

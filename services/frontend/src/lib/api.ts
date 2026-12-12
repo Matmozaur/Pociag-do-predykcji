@@ -203,6 +203,8 @@ export interface DelayPrediction {
     model_version: string
     /** True while the api returns a placeholder instead of a model output. */
     is_mock: boolean
+    /** Estimated arrival delay in minutes (negative: early); absent when there is no estimate. */
+    expected_delay_min?: number
     generated_at: string
 }
 

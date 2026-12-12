@@ -45,8 +45,9 @@ type predictResponse struct {
 		Range       string  `json:"range"`
 		Probability float64 `json:"probability"`
 	} `json:"buckets"`
-	ModelVersion string `json:"model_version"`
-	IsMock       bool   `json:"is_mock"`
+	ModelVersion     string   `json:"model_version"`
+	IsMock           bool     `json:"is_mock"`
+	ExpectedDelayMin *float64 `json:"expected_delay_min"`
 }
 
 func (c *Client) PredictDelay(ctx context.Context, req Request) (*Prediction, error) {
@@ -89,7 +90,7 @@ func (r predictResponse) prediction() (*Prediction, error) {
 	if len(r.Buckets) != len(Buckets) {
 		return nil, fmt.Errorf("got %d ranges, want %d", len(r.Buckets), len(Buckets))
 	}
-	p := &Prediction{ModelVersion: r.ModelVersion, IsMock: r.IsMock}
+	p := &Prediction{ModelVersion: r.ModelVersion, IsMock: r.IsMock, ExpectedDelayMin: r.ExpectedDelayMin}
 	var sum float64
 	for i, b := range r.Buckets {
 		if b.Range != Buckets[i].Range {

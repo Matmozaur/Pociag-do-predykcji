@@ -200,8 +200,13 @@ def predict_with_model(
     row = request_row(train, stop, day, operating_date(now))
     daily = history_inputs(store, row, train, station_id)
     weather = store.weather(row["arrival_date"].item()) if model.uses_weather else None
-    probabilities = model.predict(ft.build_features(row, daily, weather))[0]
-    return Prediction(tuple(float(p) for p in probabilities), model.version, is_mock=False)
+    probabilities, minutes = model.predict(ft.build_features(row, daily, weather))
+    return Prediction(
+        tuple(float(p) for p in probabilities[0]),
+        model.version,
+        is_mock=False,
+        expected_delay_min=None if minutes is None else float(minutes[0]),
+    )
 
 
 def predict_from_history(

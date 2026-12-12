@@ -41,6 +41,7 @@ class PredictResponse(BaseModel):
     buckets: list[RangeProbability]
     model_version: str
     is_mock: bool
+    expected_delay_min: float | None = None  # omitted from the answer when None
 
 
 def _utcnow() -> datetime:
@@ -73,7 +74,7 @@ def create_app(
         return {"status": "ready"}
 
     # A plain def: FastAPI runs it in a worker thread, where the blocking query belongs.
-    @app.post("/v1/predict-delay")
+    @app.post("/v1/predict-delay", response_model_exclude_none=True)
     def predict_delay(request: PredictRequest) -> PredictResponse:
         with get_tracer().start_as_current_span("delay.predict"):
             prediction = predict(
@@ -91,6 +92,7 @@ def create_app(
             ],
             model_version=prediction.model_version,
             is_mock=prediction.is_mock,
+            expected_delay_min=prediction.expected_delay_min,
         )
 
     return app

@@ -5,6 +5,7 @@ Pure: no I/O, so every rule here is covered by plain unit tests.
 
 from __future__ import annotations
 
+import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -25,6 +26,7 @@ class Prediction:
     probabilities: tuple[float, ...]  # one per RANGES entry, summing to 1
     model_version: str
     is_mock: bool
+    expected_delay_min: float | None = None  # one estimate in minutes, when there is one
 
 
 def range_index(delay: int) -> int:
@@ -36,12 +38,16 @@ def range_index(delay: int) -> int:
 
 
 def from_history(delays: Sequence[int]) -> Prediction:
-    """Each range's probability is the share of ``delays`` in it; a placeholder without any."""
+    """Each range's probability is the share of ``delays`` in it, and their median the estimate;
+    a placeholder, without an estimate, when there are none."""
     if not delays:
         return Prediction(_PLACEHOLDER, PLACEHOLDER_MODEL_VERSION, is_mock=True)
     counts = [0] * len(RANGES)
     for delay in delays:
         counts[range_index(delay)] += 1
     return Prediction(
-        tuple(count / len(delays) for count in counts), HISTORY_MODEL_VERSION, is_mock=False
+        tuple(count / len(delays) for count in counts),
+        HISTORY_MODEL_VERSION,
+        is_mock=False,
+        expected_delay_min=float(statistics.median(delays)),
     )

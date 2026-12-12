@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ const validBody = `{"buckets":[
 	{"range":"0-5","probability":0.5},{"range":"5-10","probability":0.25},{"range":"10-20","probability":0.125},
 	{"range":"20-40","probability":0.0625},{"range":"40-60","probability":0.03125},
 	{"range":"60-120","probability":0.015625},{"range":"120+","probability":0.015625}],
-	"model_version":"history-7d","is_mock":false}`
+	"model_version":"history-7d","is_mock":false,"expected_delay_min":2.5}`
 
 // predictor answers every request with status and body, and records the last request body.
 func predictor(t *testing.T, status int, body string) (*prediction.Client, *map[string]any) {
@@ -52,6 +53,21 @@ func TestClientPredictDelay(t *testing.T) {
 	}
 	if p.ModelVersion != "history-7d" || p.IsMock {
 		t.Errorf("model version %q, is mock %v", p.ModelVersion, p.IsMock)
+	}
+	if p.ExpectedDelayMin == nil || *p.ExpectedDelayMin != 2.5 {
+		t.Errorf("expected delay = %v, want 2.5", p.ExpectedDelayMin)
+	}
+}
+
+func TestClientWithoutAnEstimate(t *testing.T) {
+	client, _ := predictor(t, http.StatusOK, strings.Replace(validBody, `,"expected_delay_min":2.5`, "", 1))
+
+	p, err := client.PredictDelay(context.Background(), prediction.Request{TrainID: 3, ToStationID: 4900})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ExpectedDelayMin != nil {
+		t.Errorf("expected delay = %v, want none", *p.ExpectedDelayMin)
 	}
 }
 

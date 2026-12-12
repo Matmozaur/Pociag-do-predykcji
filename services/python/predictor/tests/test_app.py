@@ -41,6 +41,7 @@ def test_predict_delay_from_history(client: TestClient, store: FakeStore) -> Non
     assert [b["probability"] for b in body["buckets"]] == [0.75, 0, 0.25, 0, 0, 0, 0]
     assert body["model_version"] == "history-7d"
     assert body["is_mock"] is False
+    assert body["expected_delay_min"] == 3  # the median of 0, 2, 4, 12
     # Seven operating dates ending today, today being the Warsaw date.
     assert store.asked == (3, 4900, date(2026, 9, 29), date(2026, 10, 5))
 
@@ -50,6 +51,7 @@ def test_predict_delay_without_history_is_a_placeholder() -> None:
         body = client.post("/v1/predict-delay", json=REQUEST).json()
 
         assert body["is_mock"] is True
+        assert "expected_delay_min" not in body
         assert math.isclose(sum(b["probability"] for b in body["buckets"]), 1)
 
 

@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
+import lightgbm as lgb
+import numpy as np
+import polars as pl
 import pytest
 from fakes import STOPS, FakeStore
 
+from pociag_predictor.features import CLASS_EDGES
 from pociag_predictor.main import load_model
 from pociag_predictor.ml import DelayModel
 from pociag_predictor.model import RANGES
@@ -95,6 +100,9 @@ def test_the_model_predicts(model: DelayModel) -> None:
     assert store.history_range == (date(2026, 11, 1), date(2026, 11, 28))
     assert store.asked is None
     assert (store.weather_asked is not None) == model.uses_weather
+    # The minutes estimate comes with the artifact's regression part.
+    metadata = json.loads((MODEL_DIR / "metadata.json").read_text(encoding="utf-8"))
+    assert (prediction.expected_delay_min is not None) == ("regression" in metadata)
 
 
 @pytest.mark.parametrize("missing", ["train", "stop"])
@@ -125,3 +133,36 @@ def test_a_failing_model_falls_back_to_the_history(
 
 def test_an_unusable_artifact_loads_as_no_model(tmp_path: Path) -> None:
     assert load_model(tmp_path) is None
+
+
+def test_a_model_with_a_regression_part_estimates_minutes(tmp_path: Path) -> None:
+    features = ["minutes_into_run", "hour"]
+    rng = np.random.default_rng(0)
+    x = rng.uniform(0, 100, size=(400, 2))
+    delay = x[:, 0] / 2  # 0..50 minutes, growing with the minutes into the run
+    params = {"verbosity": -1, "num_leaves": 4, "min_data_in_leaf": 5}
+
+    def train(label: np.ndarray, objective: str) -> lgb.Booster:
+        data = lgb.Dataset(x, label=label, feature_name=features)
+        return lgb.train({**params, "objective": objective}, data, num_boost_round=20)
+
+    for i, edge in enumerate(CLASS_EDGES):
+        train((delay > edge).astype(int), "binary").save_model(tmp_path / f"booster_{i}.txt")
+    train(delay, "l1").save_model(tmp_path / "regression.txt")
+    metadata = {
+        "version": "lgbm-test",
+        "kind": "ordinal",
+        "edges": list(CLASS_EDGES),
+        "features": features,
+        "categories": {},
+        "regression": {"name": "test", "file": "regression.txt"},
+    }
+    (tmp_path / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
+
+    model = DelayModel.load(tmp_path)
+    probs, minutes = model.predict(pl.DataFrame({"minutes_into_run": [10.0, 90.0], "hour": [8, 8]}))
+
+    assert probs.shape == (2, len(RANGES))
+    assert minutes is not None
+    assert minutes[0] < 15
+    assert minutes[1] > 35
