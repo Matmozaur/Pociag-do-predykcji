@@ -51,6 +51,12 @@ type Prediction struct {
 	ExpectedDelayMin *float64
 	ModelVersion     string
 	IsMock           bool
+	// Names of the models behind Probabilities and ExpectedDelayMin; empty when not a trained one.
+	ClassificationModel string
+	RegressionModel     string
+	// Days those models were trained (YYYY-MM-DD); empty like their names.
+	ClassificationTrainedOn string
+	RegressionTrainedOn     string
 }
 
 // Predictor predicts the arrival delay distribution of a run.

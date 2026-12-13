@@ -18,7 +18,9 @@ const validBody = `{"buckets":[
 	{"range":"0-5","probability":0.5},{"range":"5-10","probability":0.25},{"range":"10-20","probability":0.125},
 	{"range":"20-40","probability":0.0625},{"range":"40-60","probability":0.03125},
 	{"range":"60-120","probability":0.015625},{"range":"120+","probability":0.015625}],
-	"model_version":"history-7d","is_mock":false,"expected_delay_min":2.5}`
+	"model_version":"history-7d","is_mock":false,"expected_delay_min":2.5,
+	"classification_model":"classifier","regression_model":"regressor",
+	"classification_trained_on":"2026-10-02","regression_trained_on":"2026-10-03"}`
 
 // predictor answers every request with status and body, and records the last request body.
 func predictor(t *testing.T, status int, body string) (*prediction.Client, *map[string]any) {
@@ -56,6 +58,12 @@ func TestClientPredictDelay(t *testing.T) {
 	}
 	if p.ExpectedDelayMin == nil || *p.ExpectedDelayMin != 2.5 {
 		t.Errorf("expected delay = %v, want 2.5", p.ExpectedDelayMin)
+	}
+	if p.ClassificationModel != "classifier" || p.RegressionModel != "regressor" {
+		t.Errorf("models %q and %q", p.ClassificationModel, p.RegressionModel)
+	}
+	if p.ClassificationTrainedOn != "2026-10-02" || p.RegressionTrainedOn != "2026-10-03" {
+		t.Errorf("trained on %q and %q", p.ClassificationTrainedOn, p.RegressionTrainedOn)
 	}
 }
 

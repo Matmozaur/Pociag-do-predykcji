@@ -25,7 +25,7 @@ and `sync_weather` stores the same values for serving.
 `model_training.py` also trains the classification approach (the seven delay ranges the app
 shows, LightGBM ordinal, scored by RPS with a confusion matrix). The exported classifier learns
 from undersampled rows, where arrivals up to 5 min late are 60% instead of about 85%. The predictor
-converts its probabilities back to the real mix (`on_time_kept` in the metadata), and the app warns
+converts its probabilities back to the real mix (`classifier.on_time_kept` in the metadata), and the app warns
 of a delay from a 30% probability of being over 5 min late (`RISK_THRESHOLD`, chosen on the held-out
 days; the frontend has the same constant). The notebook exports the served pair, both
 without weather, to `models/delay_model/` (git-ignored): six ordinal boosters for the ranges and

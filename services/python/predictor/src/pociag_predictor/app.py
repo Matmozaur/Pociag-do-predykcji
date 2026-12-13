@@ -41,7 +41,12 @@ class PredictResponse(BaseModel):
     buckets: list[RangeProbability]
     model_version: str
     is_mock: bool
-    expected_delay_min: float | None = None  # omitted from the answer when None
+    # The optional fields are omitted from the answer when None.
+    expected_delay_min: float | None = None
+    classification_model: str | None = None
+    regression_model: str | None = None
+    classification_trained_on: date | None = None
+    regression_trained_on: date | None = None
 
 
 def _utcnow() -> datetime:
@@ -93,6 +98,10 @@ def create_app(
             model_version=prediction.model_version,
             is_mock=prediction.is_mock,
             expected_delay_min=prediction.expected_delay_min,
+            classification_model=prediction.classification_model,
+            regression_model=prediction.regression_model,
+            classification_trained_on=prediction.classification_trained_on,
+            regression_trained_on=prediction.regression_trained_on,
         )
 
     return app

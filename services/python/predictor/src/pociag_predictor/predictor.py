@@ -206,6 +206,10 @@ def predict_with_model(
         model.version,
         is_mock=False,
         expected_delay_min=None if minutes is None else float(minutes[0]),
+        classification_model=model.classifier_name,
+        regression_model=model.regression_name,
+        classification_trained_on=model.classifier_trained_on,
+        regression_trained_on=model.regression_trained_on,
     )
 
 

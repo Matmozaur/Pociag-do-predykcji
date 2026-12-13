@@ -850,6 +850,7 @@ def _(
                 .with_columns(share=pl.col("gain") / pl.col("gain").sum())
                 .sort("gain", descending=True)
             )
+    regression_trained_on = dt.date.today().isoformat()
     # The same model on the undersampled rows, to see what that does to the minutes.
     _columns = _variants[SERVED_REGRESSION]
     _booster = train_lightgbm(
@@ -879,7 +880,13 @@ def _(
             importance.head(15),
         ]
     )
-    return importance, preds_trees, regression_boosters, tree_depths
+    return (
+        importance,
+        preds_trees,
+        regression_boosters,
+        regression_trained_on,
+        tree_depths,
+    )
 
 
 @app.cell
@@ -1243,6 +1250,7 @@ def _(
             delay_classes(valid_balanced),
             _columns,
         )
+        classifier_trained_on = dt.date.today().isoformat()
         _raw_valid, _raw_test = (
             ml.raw_probabilities(
                 "ordinal", ordinal_boosters[SERVED_CLASSIFIER], ml.encode(f, _columns, categories)
@@ -1357,6 +1365,7 @@ def _(
         class_by_horizon,
         class_probs,
         class_summary,
+        classifier_trained_on,
         confusions,
         ordinal_boosters,
         risk_thresholds,
@@ -1410,11 +1419,13 @@ def _(class_by_horizon, class_summary, confusions):
 def _(
     categories,
     class_summary,
+    classifier_trained_on,
     feature_columns,
     fit,
     on_time_kept,
     ordinal_boosters,
     regression_boosters,
+    regression_trained_on,
     summary,
     weather_columns,
 ):
@@ -1444,19 +1455,26 @@ def _(
         json.dumps(
             {
                 "version": model_version,
-                "name": SERVED_CLASSIFIER,
-                "kind": "ordinal",
                 "edges": list(EDGES),
                 "features": _features,
                 "categories": {c: categories[c] for c in FEATURE_CATEGORICAL},
-                "calibration": None,
-                "on_time_kept": on_time_kept,
-                "regression": {"name": SERVED_REGRESSION, "file": "regression.txt"},
                 "train_dates": [str(fit["arrival_date"].min()), str(fit["arrival_date"].max())],
                 "split": f"{TRAIN_DAYS} days train, {TEST_DAYS} day test, repeated",
-                "test_scores": {
-                    "classifier": _scores(class_summary, SERVED_CLASSIFIER),
-                    "regression": _scores(summary, SERVED_REGRESSION),
+                # One entry per model: the ranges and the minutes come from different ones.
+                "classifier": {
+                    "name": SERVED_CLASSIFIER,
+                    "kind": "ordinal",
+                    "trained_on": classifier_trained_on,
+                    "files": [f"booster_{i}.txt" for i in range(len(_classifier))],
+                    "calibration": None,
+                    "on_time_kept": on_time_kept,
+                    "test_scores": _scores(class_summary, SERVED_CLASSIFIER),
+                },
+                "regression": {
+                    "name": SERVED_REGRESSION,
+                    "trained_on": regression_trained_on,
+                    "file": "regression.txt",
+                    "test_scores": _scores(summary, SERVED_REGRESSION),
                 },
             },
             ensure_ascii=False,

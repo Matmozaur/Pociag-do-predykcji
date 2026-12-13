@@ -8,6 +8,7 @@ from __future__ import annotations
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 
 # Arrival delay ranges (min, max] in minutes, in the order the api exposes them. The first one
 # also holds early and on-time arrivals, the last one is open-ended.
@@ -27,6 +28,11 @@ class Prediction:
     model_version: str
     is_mock: bool
     expected_delay_min: float | None = None  # one estimate in minutes, when there is one
+    # Names of the trained models behind the ranges and the minutes; None for the fallbacks.
+    classification_model: str | None = None
+    regression_model: str | None = None
+    classification_trained_on: date | None = None
+    regression_trained_on: date | None = None
 
 
 def range_index(delay: int) -> int:

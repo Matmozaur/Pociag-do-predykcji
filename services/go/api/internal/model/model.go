@@ -153,6 +153,12 @@ type DelayPrediction struct {
 	MostLikely   string           `json:"most_likely"`
 	ModelVersion string           `json:"model_version"`
 	IsMock       bool             `json:"is_mock"`
+	// The models behind Buckets and ExpectedDelayMin; omitted when not a trained one.
+	ClassificationModel string `json:"classification_model,omitempty"`
+	RegressionModel     string `json:"regression_model,omitempty"`
+	// Days those models were trained (YYYY-MM-DD).
+	ClassificationTrainedOn string `json:"classification_trained_on,omitempty"`
+	RegressionTrainedOn     string `json:"regression_trained_on,omitempty"`
 	// ExpectedDelayMin is the predictor's estimate in minutes; nil when it has none.
 	ExpectedDelayMin *float64  `json:"expected_delay_min,omitempty"`
 	GeneratedAt      time.Time `json:"generated_at"`

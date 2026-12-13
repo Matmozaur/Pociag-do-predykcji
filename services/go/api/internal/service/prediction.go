@@ -75,6 +75,12 @@ func (s *Service) DelayPrediction(ctx context.Context, trainID int64, date time.
 		IsMock:           p.IsMock,
 		ExpectedDelayMin: p.ExpectedDelayMin,
 		GeneratedAt:      s.now().UTC(),
+
+		ClassificationModel: p.ClassificationModel,
+		RegressionModel:     p.RegressionModel,
+
+		ClassificationTrainedOn: p.ClassificationTrainedOn,
+		RegressionTrainedOn:     p.RegressionTrainedOn,
 	}
 	if t := offsetClock(fromStop.Departure); t != nil {
 		view.From.Time = *t

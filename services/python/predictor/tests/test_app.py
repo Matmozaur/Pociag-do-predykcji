@@ -3,12 +3,14 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator
 from datetime import UTC, date, datetime
+from pathlib import Path
 
 import pytest
 from fakes import FakeStore
 from fastapi.testclient import TestClient
 
 from pociag_predictor.app import create_app
+from pociag_predictor.ml import DelayModel
 
 # 00:30 Warsaw on 5 October is still 4 October in UTC: the operating date is the Warsaw one.
 NOW = datetime(2026, 10, 4, 22, 30, tzinfo=UTC)
@@ -42,8 +44,21 @@ def test_predict_delay_from_history(client: TestClient, store: FakeStore) -> Non
     assert body["model_version"] == "history-7d"
     assert body["is_mock"] is False
     assert body["expected_delay_min"] == 3  # the median of 0, 2, 4, 12
+    assert "classification_model" not in body and "regression_model" not in body
+    assert "classification_trained_on" not in body and "regression_trained_on" not in body
     # Seven operating dates ending today, today being the Warsaw date.
     assert store.asked == (3, 4900, date(2026, 9, 29), date(2026, 10, 5))
+
+
+def test_predict_delay_names_the_models_and_their_training_days(store: FakeStore) -> None:
+    model = DelayModel.load(Path(__file__).resolve().parents[1] / "model")
+    with TestClient(create_app(store, clock=lambda: NOW, model=model)) as client:
+        body = client.post("/v1/predict-delay", json=REQUEST).json()
+
+    assert body["classification_model"] == model.classifier_name
+    assert body["regression_model"] == model.regression_name
+    assert body["classification_trained_on"] == model.classifier_trained_on.isoformat()
+    assert body["regression_trained_on"] == str(model.regression_trained_on)
 
 
 def test_predict_delay_without_history_is_a_placeholder() -> None:

@@ -1,17 +1,20 @@
 """The trained delay model: encoding its inputs and turning its output into class probabilities.
 
-The artifact directory (exported by research/model_training.py) holds metadata.json and one
-LightGBM text file per booster: six "delay over <edge>" models (kind "ordinal") or one
-"multiclass" model. Optionally, metadata "regression" names one more file: an L1 regression
-booster on the same features, whose output is the delay estimate in minutes. Metadata
-"on_time_kept" is the share of the first range's rows the classifier learned from, if it was
-undersampled: the probabilities are converted back to the real mix with it.
+The artifact directory (exported by research/model_training.py) holds metadata.json and the
+LightGBM text files it names. Two models on the same features have their own entry there:
+"classifier" (the ranges) lists its files, six "delay over <edge>" boosters (kind "ordinal") or
+one "multiclass" booster; the optional "regression" names one L1 regression booster, whose
+output is the delay estimate in minutes. Both entries carry "trained_on", the day that model was
+trained; an artifact without it is not loaded. The classifier's "on_time_kept" is the share of the
+first range's rows it learned from, if it was undersampled: the probabilities are converted back
+to the real mix with it.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -94,12 +97,19 @@ class DelayModel:
         boosters: Sequence[lgb.Booster],
         regression: lgb.Booster | None = None,
     ) -> None:
+        classifier = metadata["classifier"]
         self.version = str(metadata["version"])
-        self.kind = str(metadata["kind"])
+        self.classifier_name = str(classifier["name"])
+        self.regression_name = str(metadata["regression"]["name"]) if regression else None
+        self.classifier_trained_on = date.fromisoformat(classifier["trained_on"])
+        self.regression_trained_on = (
+            date.fromisoformat(metadata["regression"]["trained_on"]) if regression else None
+        )
+        self.kind = str(classifier["kind"])
         self.features: list[str] = list(metadata["features"])
         self.categories: Categories = metadata["categories"]
-        self.calibration: list[dict[str, list[float]]] | None = metadata.get("calibration")
-        self.on_time_kept = float(metadata.get("on_time_kept", 1.0))
+        self.calibration: list[dict[str, list[float]]] | None = classifier.get("calibration")
+        self.on_time_kept = float(classifier.get("on_time_kept", 1.0))
         if not 0 < self.on_time_kept <= 1:
             raise ValueError(f"on_time_kept {self.on_time_kept} is not a share of rows")
         expected = 1 if self.kind == "multiclass" else len(CLASS_EDGES)
@@ -116,7 +126,7 @@ class DelayModel:
     @classmethod
     def load(cls, directory: Path) -> DelayModel:
         metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-        files = sorted(directory.glob("booster_*.txt"))
+        files = [directory / name for name in metadata["classifier"]["files"]]
         regression = metadata.get("regression")
         return cls(
             metadata,

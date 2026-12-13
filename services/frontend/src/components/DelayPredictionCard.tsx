@@ -55,6 +55,12 @@ function formatEstimate(minutes: number): string {
     return rounded <= 0 ? 'Na czas' : `${rounded} min`
 }
 
+/** "LightGBM (2026-12-12)": the model's family and the day it was trained. */
+function formatModel(name: string, trainedOn?: string): string {
+    const family = name.split(' ')[0]
+    return trainedOn ? `${family} (${trainedOn})` : family
+}
+
 function formatPercent(p: number): string {
     const pct = p * 100
     return pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
@@ -175,7 +181,10 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
                                     ponad 5 min, najczęściej {RANGE_LABELS[risk.range].toLowerCase()}.
                                 </p>
                             )}
-                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">Prawdopodobieństwo przedziałów</p>
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                                Prawdopodobieństwo przedziałów
+                                {prediction.classification_model && <span className="normal-case tracking-normal"> · model klasyfikacji</span>}
+                            </p>
                             <ul className="space-y-1.5">
                                 {prediction.buckets.map((b) => {
                                     const isBest = b.range === prediction.most_likely
@@ -198,10 +207,26 @@ export function DelayPredictionCard({ schedule }: { schedule: ScheduleDetailView
                                     )
                                 })}
                             </ul>
-                            <p className="text-[11px] text-slate-600">
-                                Model: {prediction.model_version}
-                                {prediction.is_mock && ' · wartości przykładowe, model ML nie jest jeszcze podłączony'}
-                            </p>
+                            {prediction.classification_model && prediction.regression_model && (
+                                <p className="text-xs text-slate-500">
+                                    Minuty i przedziały liczą dwa osobne modele, dlatego mogą się nieco różnić.
+                                </p>
+                            )}
+                            <div className="text-[11px] text-slate-600">
+                                {prediction.classification_model ? (
+                                    <>
+                                        <p>Model klasyfikacji: {formatModel(prediction.classification_model, prediction.classification_trained_on)}</p>
+                                        {prediction.regression_model && (
+                                            <p>Model regresji: {formatModel(prediction.regression_model, prediction.regression_trained_on)}</p>
+                                        )}
+                                    </>
+                                ) : (
+                                    <p>
+                                        Model: {prediction.model_version}
+                                        {prediction.is_mock && ' · wartości przykładowe, model ML nie jest jeszcze podłączony'}
+                                    </p>
+                                )}
+                            </div>
                         </div>
                     ) : null}
                 </>

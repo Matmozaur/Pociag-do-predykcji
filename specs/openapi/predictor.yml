@@ -29,11 +29,13 @@ paths:
       description: |
         The probability that the arrival delay at `to_station_id` of the train's run on `date`
         falls in each range; ranges are (min, max], the first also holds early and on-time
-        arrivals. With it, `expected_delay_min`: one estimate of the delay in minutes, the median
-        a regression model predicts (it minimises the absolute error). Normally the answer comes
-        from the trained model (`model_version: lgbm-<last training date>`). It uses the timetable of the train, the calendar, delays observed up to
-        yesterday (Europe/Warsaw) and, if the model was trained with it, `weather_daily`. The model
-        is trained for 1–7 days ahead; today counts as 1 and later dates are predicted as 7
+        arrivals. With it, `expected_delay_min`: one estimate of the delay in minutes. The two
+        come from separate models: a classifier gives the ranges (`classification_model`), a
+        regression model the median delay in minutes, which minimises the absolute error
+        (`regression_model`); they can disagree slightly. Normally the answer comes from the
+        trained models (`model_version: lgbm-<last day of training data>`). They use the timetable of the train, the calendar, delays observed up to
+        yesterday (Europe/Warsaw) and, if the model was trained with it, `weather_daily`. The models
+        are trained for 1–7 days ahead; today counts as 1 and later dates are predicted as 7
         (an extrapolation).
 
         Fallbacks: if no model can be loaded or it fails, the share of the train's confirmed, not
@@ -78,6 +80,24 @@ components:
               probability: {type: number, minimum: 0, maximum: 1}
         model_version: {type: string, example: lgbm-2026-11-04}
         is_mock: {type: boolean, description: True for the placeholder distribution}
+        classification_model:
+          type: string
+          description: Name of the model behind `buckets`. Omitted when no trained model answered
+          example: LightGBM ordinal
+        regression_model:
+          type: string
+          description: Name of the model behind `expected_delay_min`. Omitted when no trained regression model gave it
+          example: LightGBM (L1)
+        classification_trained_on:
+          type: string
+          format: date
+          description: >-
+            Day the model behind `buckets` was trained (not the last day of its training data).
+            Present exactly when `classification_model` is
+        regression_trained_on:
+          type: string
+          format: date
+          description: Day the model behind `expected_delay_min` was trained. Present exactly when `regression_model` is
         expected_delay_min:
           type: number
           description: Estimated arrival delay in minutes, negative when early. Omitted when there is no estimate (the placeholder, or a model without a regression part)
