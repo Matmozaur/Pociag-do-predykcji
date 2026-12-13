@@ -203,6 +203,15 @@ export interface DelayPrediction {
     model_version: string
     /** True while the api returns a placeholder instead of a model output. */
     is_mock: boolean
+    /** Name of the classification model behind `buckets`; absent when no trained model answered. */
+    classification_model?: string
+    /** Name of the regression model behind `expected_delay_min`; absent when none gave it. */
+    regression_model?: string
+    /** Days those models were trained (YYYY-MM-DD); present with their names. */
+    classification_trained_on?: string
+    regression_trained_on?: string
+    /** Estimated arrival delay in minutes (negative: early); absent when there is no estimate. */
+    expected_delay_min?: number
     generated_at: string
 }
 

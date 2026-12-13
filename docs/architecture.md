@@ -170,18 +170,23 @@ during the run. Weather forecasts are stored from `004_weather_daily` on.
   `prediction.Client`: `POST /v1/predict-delay` to the predictor service (5 s timeout), whose answer
   must cover the seven ranges in order and sum to 1. Without a valid answer the endpoint is 503
   `prediction_unavailable`.
-- **Predictor** — the answer comes from a LightGBM model committed in
-  `services/python/predictor/model/` (`model_version: lgbm-<last training date>`), trained by
-  `research/02_delay_model.py`. Per request it reads the stop's timetable from the train's latest
-  run (else `schedule_stops`), 28 days of arrivals at the station and of the same carrier and
+- **Predictor** — the answer comes from two LightGBM models committed in
+  `services/python/predictor/model/` (`model_version: lgbm-<last day of training data>`), trained and
+  exported by `research/model_training.py`: an ordinal classifier gives the seven range
+  probabilities (trained on fewer on-time arrivals, then converted back to the real mix), an
+  L1 regression (`regression.txt`) the `expected_delay_min` estimate, which is omitted when the committed model has no
+  `regression` entry. `metadata.json` describes each model in its own entry, and the answer names both
+  (`classification_model`, `regression_model`) with the day each was trained, which the prediction card shows. Per request it reads the stop's timetable
+  from the train's latest run (else `schedule_stops`), 28 days of arrivals at the station and of the same carrier and
   number, daily carrier aggregates (cached 10 min) and, if the model uses it, `weather_daily`.
   Delays count up to yesterday; 8–14 days ahead is predicted with the 7-day horizon. The features
   are computed by the same code as in training, except that partial collection days are included
   and runs PLK sent without carrier and number are only named in the station history. If the model
   cannot be loaded or fails, the share of the route's confirmed arrivals at the stop over the
-  last 7 operating dates is returned (`history-7d`); an unknown train or stop, or no such
-  arrival, gets a placeholder (`is_mock: true`). Retraining is manual: run the notebooks, commit
-  the new `model/`, deploy. The model is only slightly better than a train's own history and
+  last 7 operating dates is returned (`history-7d`, with their median as the estimate); an
+  unknown train or stop, or no such arrival, gets a placeholder (`is_mock: true`, no estimate).
+  Retraining is manual: run the notebooks, copy `research/models/delay_model/` into `model/`,
+  commit, deploy. The model is only slightly better than a train's own history and
   understates the probability of long delays.
 - **Dashboard** — today's Warsaw operating date: counts by status (`in_progress` uses the 15 min
   snapshot window); on-time % and average delay are over started trains (`in_progress` +

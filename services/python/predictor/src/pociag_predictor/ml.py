@@ -1,14 +1,20 @@
 """The trained delay model: encoding its inputs and turning its output into class probabilities.
 
-The artifact directory (written by research/02_delay_model.py) holds metadata.json and one
-LightGBM text file per booster: six "delay over <edge>" models (kind "ordinal") or one
-"multiclass" model.
+The artifact directory (exported by research/model_training.py) holds metadata.json and the
+LightGBM text files it names. Two models on the same features have their own entry there:
+"classifier" (the ranges) lists its files, six "delay over <edge>" boosters (kind "ordinal") or
+one "multiclass" booster; the optional "regression" names one L1 regression booster, whose
+output is the delay estimate in minutes. Both entries carry "trained_on", the day that model was
+trained; an artifact without it is not loaded. The classifier's "on_time_kept" is the share of the
+first range's rows it learned from, if it was undersampled: the probabilities are converted back
+to the real mix with it.
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +69,14 @@ def calibrate(probs: Matrix, calibration: Sequence[Mapping[str, Sequence[float]]
     return class_probabilities(mapped)
 
 
+def undo_undersampling(probs: Matrix, kept: float) -> Matrix:
+    """Probabilities for the real mix of delays, from a model that learned from only the share
+    ``kept`` of the rows in the first range."""
+    real = np.array(probs, dtype=np.float64)
+    real[:, 0] /= kept
+    return np.asarray(real / real.sum(axis=1, keepdims=True), dtype=np.float64)
+
+
 def raw_probabilities(
     kind: str, boosters: Sequence[lgb.Booster], x: npt.NDArray[np.float32], threads: int = 0
 ) -> Matrix:
@@ -77,34 +91,56 @@ def raw_probabilities(
 class DelayModel:
     """A saved model, ready to predict from the frame `features.build_features` returns."""
 
-    def __init__(self, metadata: Mapping[str, Any], boosters: Sequence[lgb.Booster]) -> None:
+    def __init__(
+        self,
+        metadata: Mapping[str, Any],
+        boosters: Sequence[lgb.Booster],
+        regression: lgb.Booster | None = None,
+    ) -> None:
+        classifier = metadata["classifier"]
         self.version = str(metadata["version"])
-        self.kind = str(metadata["kind"])
+        self.classifier_name = str(classifier["name"])
+        self.regression_name = str(metadata["regression"]["name"]) if regression else None
+        self.classifier_trained_on = date.fromisoformat(classifier["trained_on"])
+        self.regression_trained_on = (
+            date.fromisoformat(metadata["regression"]["trained_on"]) if regression else None
+        )
+        self.kind = str(classifier["kind"])
         self.features: list[str] = list(metadata["features"])
         self.categories: Categories = metadata["categories"]
-        self.calibration: list[dict[str, list[float]]] | None = metadata.get("calibration")
+        self.calibration: list[dict[str, list[float]]] | None = classifier.get("calibration")
+        self.on_time_kept = float(classifier.get("on_time_kept", 1.0))
+        if not 0 < self.on_time_kept <= 1:
+            raise ValueError(f"on_time_kept {self.on_time_kept} is not a share of rows")
         expected = 1 if self.kind == "multiclass" else len(CLASS_EDGES)
         if list(metadata["edges"]) != list(CLASS_EDGES):
             raise ValueError(f"model edges {metadata['edges']} differ from {CLASS_EDGES}")
         if len(boosters) != expected:
             raise ValueError(f"{self.kind} model needs {expected} boosters, got {len(boosters)}")
-        for booster in boosters:
+        for booster in [*boosters, *([regression] if regression else [])]:
             if booster.feature_name() != self.features:
                 raise ValueError("booster features differ from the metadata")
         self._boosters = list(boosters)
+        self._regression = regression
 
     @classmethod
     def load(cls, directory: Path) -> DelayModel:
         metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-        files = sorted(directory.glob("booster_*.txt"))
-        return cls(metadata, [lgb.Booster(model_file=str(f)) for f in files])
+        files = [directory / name for name in metadata["classifier"]["files"]]
+        regression = metadata.get("regression")
+        return cls(
+            metadata,
+            [lgb.Booster(model_file=str(f)) for f in files],
+            lgb.Booster(model_file=str(directory / regression["file"])) if regression else None,
+        )
 
     @property
     def uses_weather(self) -> bool:
         return any(name.startswith("w_") for name in self.features)
 
-    def predict(self, featured: pl.DataFrame) -> Matrix:
-        """(n, 7) class probabilities. A feature column that is absent counts as missing."""
+    def predict(self, featured: pl.DataFrame) -> tuple[Matrix, npt.NDArray[np.float64] | None]:
+        """(n, 7) class probabilities, and the (n,) delay estimates in minutes when the model has
+        a regression part. A feature column that is absent counts as missing."""
         missing = [c for c in self.features if c not in featured.columns]
         if any(not c.startswith("w_") for c in missing):
             raise ValueError(f"missing features: {missing}")
@@ -112,4 +148,11 @@ class DelayModel:
         x = encode(frame, self.features, self.categories)
         # One thread: a request predicts a single row, and requests already run in parallel.
         probs = raw_probabilities(self.kind, self._boosters, x, threads=1)
-        return calibrate(probs, self.calibration) if self.calibration else probs
+        if self.on_time_kept < 1:
+            probs = undo_undersampling(probs, self.on_time_kept)
+        if self.calibration:
+            probs = calibrate(probs, self.calibration)
+        if self._regression is None:
+            return probs, None
+        minutes = np.asarray(self._regression.predict(x, num_threads=1), dtype=np.float64)
+        return probs, minutes

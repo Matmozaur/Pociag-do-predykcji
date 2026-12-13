@@ -2,9 +2,11 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -391,8 +393,15 @@ func predictionRepo() *servicetest.Repository {
 
 func TestDelayPrediction(t *testing.T) {
 	predictor := &servicetest.Predictor{Prediction: &prediction.Prediction{
-		Probabilities: [7]float64{0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.015625},
-		ModelVersion:  "history-7d",
+		Probabilities:    [7]float64{0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.015625},
+		ExpectedDelayMin: fp(2.5),
+		ModelVersion:     "history-7d",
+
+		ClassificationModel: "classifier",
+		RegressionModel:     "regressor",
+
+		ClassificationTrainedOn: "2026-10-02",
+		RegressionTrainedOn:     "2026-10-03",
 	}}
 	svc := service.NewAtWithPredictor(predictionRepo(), predictor, now)
 
@@ -400,9 +409,12 @@ func TestDelayPrediction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	equal(t, "expected delay", deref(p.ExpectedDelayMin), any(2.5))
 	equal(t, "from", p.From, model.ScheduleEndpoint{StationName: "Warszawa Centralna", StationExternalID: 5100, Time: "08:00"})
 	equal(t, "to", p.To, model.ScheduleEndpoint{StationName: "Kielce", StationExternalID: 4900, Time: "10:00"})
 	equal(t, "model version", p.ModelVersion, "history-7d")
+	equal(t, "models", [2]string{p.ClassificationModel, p.RegressionModel}, [2]string{"classifier", "regressor"})
+	equal(t, "trained on", [2]string{p.ClassificationTrainedOn, p.RegressionTrainedOn}, [2]string{"2026-10-02", "2026-10-03"})
 	equal(t, "is mock", p.IsMock, false)
 	ranges, probabilities := []string{}, []float64{}
 	for _, b := range p.Buckets {
@@ -419,6 +431,27 @@ func TestDelayPrediction(t *testing.T) {
 	equal(t, "train", predictor.Request.TrainID, int64(3))
 	equal(t, "to station", predictor.Request.ToStationID, 4900)
 	equal(t, "from station", predictor.Request.FromStationID, 5100)
+}
+
+func TestDelayPredictionWithoutAnEstimate(t *testing.T) {
+	predictor := &servicetest.Predictor{Prediction: &prediction.Prediction{Probabilities: [7]float64{1}}}
+
+	p, err := service.NewAtWithPredictor(predictionRepo(), predictor, now).
+		DelayPrediction(context.Background(), 3, ts("2026-10-18T00:00:00Z"), 0, 4900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "expected_delay_min") {
+		t.Errorf("the answer has an estimate: %s", body)
+	}
+	if strings.Contains(string(body), "classification_model") || strings.Contains(string(body), "regression_model") ||
+		strings.Contains(string(body), "trained_on") {
+		t.Errorf("the answer names a model: %s", body)
+	}
 }
 
 func TestDelayPredictionPredictorFailure(t *testing.T) {

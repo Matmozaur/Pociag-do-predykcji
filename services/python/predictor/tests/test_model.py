@@ -42,6 +42,7 @@ def test_from_history_is_the_share_per_range() -> None:
     assert prediction.probabilities == (4 / 16, 2 / 16, 2 / 16, 2 / 16, 2 / 16, 2 / 16, 2 / 16)
     assert prediction.model_version == HISTORY_MODEL_VERSION
     assert not prediction.is_mock
+    assert prediction.expected_delay_min == 20.5  # the median
 
 
 def test_from_history_single_range() -> None:
@@ -52,5 +53,6 @@ def test_without_history_a_placeholder_distribution() -> None:
     prediction = from_history([])
 
     assert prediction.is_mock
+    assert prediction.expected_delay_min is None
     assert len(prediction.probabilities) == len(RANGES)
     assert math.isclose(sum(prediction.probabilities), 1)

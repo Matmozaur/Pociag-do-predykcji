@@ -41,7 +41,6 @@
       "Read(/infra/.env)",
       "Read(/.opencode/.env)",
       "Read(/.envsitter/**)",
-      "Edit(/services/python/predictor/model/**)",
       "Bash(make reset*)",
       "Bash(docker volume rm *)",
       "Bash(docker compose * down -v*)",

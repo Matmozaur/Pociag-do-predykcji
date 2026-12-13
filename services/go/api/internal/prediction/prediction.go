@@ -44,11 +44,19 @@ type Request struct {
 	StopsBetween  int
 }
 
-// Prediction is a probability per Buckets entry, summing to 1.
+// Prediction is a probability per Buckets entry, summing to 1, and an estimate of the delay in
+// minutes when the predictor has one.
 type Prediction struct {
-	Probabilities [len(Buckets)]float64
-	ModelVersion  string
-	IsMock        bool
+	Probabilities    [len(Buckets)]float64
+	ExpectedDelayMin *float64
+	ModelVersion     string
+	IsMock           bool
+	// Names of the models behind Probabilities and ExpectedDelayMin; empty when not a trained one.
+	ClassificationModel string
+	RegressionModel     string
+	// Days those models were trained (YYYY-MM-DD); empty like their names.
+	ClassificationTrainedOn string
+	RegressionTrainedOn     string
 }
 
 // Predictor predicts the arrival delay distribution of a run.

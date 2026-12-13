@@ -81,7 +81,7 @@ SCHEDULE_FEATURES: tuple[str, ...] = (
     "run_stops",
     "minutes_into_run",
 )
-# Only meaningful once the data covers (nearly) a whole year; see 02_delay_model.py.
+# Only meaningful once the data covers (nearly) a whole year; see research/data_preparation.py.
 SEASONAL_FEATURES: tuple[str, ...] = ("month", "doy_sin", "doy_cos")
 
 
