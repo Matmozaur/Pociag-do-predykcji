@@ -4,6 +4,7 @@ import { useMemo } from 'react'
 import Link from 'next/link'
 import { ArrowRight, MapPin, RefreshCw, Train } from 'lucide-react'
 import { delayVariant, formatDelay, api, statusLabel, statusVariant, type LiveTrainSummary } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Badge, Button, Card, EmptyState, Spinner } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
 import { DataFreshness } from '@/components/DataFreshness'
@@ -11,6 +12,7 @@ import { DataFreshness } from '@/components/DataFreshness'
 const PAGE_SIZE = 100
 
 function LiveTrainCard({ train }: { train: LiveTrainSummary }) {
+    const { t } = useI18n()
     return (
         <Link href={`/pociagi/${train.operation_id}`} className="block">
             <Card className="flex flex-col gap-2">
@@ -21,8 +23,8 @@ function LiveTrainCard({ train }: { train: LiveTrainSummary }) {
                         {train.carrier_code && <span className="text-xs text-slate-500">{train.carrier_code}</span>}
                     </div>
                     <div className="flex flex-shrink-0 flex-wrap items-center gap-2">
-                        <Badge variant={statusVariant(train.status)}>{statusLabel(train.status)}</Badge>
-                        <Badge variant={delayVariant(train.delay_minutes)}>{formatDelay(train.delay_minutes)}</Badge>
+                        <Badge variant={statusVariant(train.status)}>{statusLabel(train.status, t)}</Badge>
+                        <Badge variant={delayVariant(train.delay_minutes)}>{formatDelay(train.delay_minutes, t)}</Badge>
                     </div>
                 </div>
 
@@ -38,7 +40,7 @@ function LiveTrainCard({ train }: { train: LiveTrainSummary }) {
                     <div className="flex items-start gap-1 text-xs text-slate-500">
                         <MapPin size={12} className="mt-px flex-none" />
                         <span className="min-w-0">
-                            {train.current_station && <span>Aktualnie: {train.current_station}</span>}
+                            {train.current_station && <span>{t.trains.currentStation(train.current_station)}</span>}
                             {train.next_station && <span className="ml-1 whitespace-nowrap">→ {train.next_station}</span>}
                         </span>
                     </div>
@@ -49,6 +51,7 @@ function LiveTrainCard({ train }: { train: LiveTrainSummary }) {
 }
 
 export default function PociagiPage() {
+    const { t } = useI18n()
     const trainsQuery = useInfiniteQuery({
         queryKey: ['liveTrainsByDelay'],
         queryFn: ({ pageParam }) => api.getLiveTrains({ sort: 'delay', limit: PAGE_SIZE, offset: pageParam }),
@@ -74,11 +77,11 @@ export default function PociagiPage() {
     })
 
     return (
-        <NavShell title="Pociągi na żywo">
+        <NavShell title={t.trains.title}>
             <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
                 <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                        <h1 className="text-xl font-bold text-white">Pociągi na żywo</h1>
+                        <h1 className="text-xl font-bold text-white">{t.trains.title}</h1>
                         <DataFreshness
                             lastUpdated={overviewQuery.data?.data_freshness.operations_last_updated}
                             className="mt-0.5"
@@ -92,7 +95,7 @@ export default function PociagiPage() {
                             void overviewQuery.refetch()
                         }}
                         disabled={trainsQuery.isFetching}
-                        aria-label="Odśwież listę pociągów"
+                        aria-label={t.trains.refresh}
                         className="h-10 w-10 flex-none !px-0"
                     >
                         <RefreshCw size={14} className={trainsQuery.isFetching ? 'animate-spin' : ''} />
@@ -105,18 +108,18 @@ export default function PociagiPage() {
                     </div>
                 ) : trainsQuery.isError ? (
                     <EmptyState
-                        title="Wystąpił błąd"
-                        description="Nie udało się pobrać danych o pociągach."
+                        title={t.common.errorTitle}
+                        description={t.trains.error}
                         action={
                             <Button variant="secondary" onClick={() => trainsQuery.refetch()}>
-                                Spróbuj ponownie
+                                {t.common.retry}
                             </Button>
                         }
                     />
                 ) : sortedTrains.length > 0 ? (
                     <div className="space-y-3">
                         <p className="text-xs text-slate-500">
-                            {total} pociągów · auto-odświeżanie co 60s
+                            {t.trains.count(total ?? sortedTrains.length)}
                         </p>
                         {sortedTrains.map((train) => (
                             <LiveTrainCard key={train.operation_id} train={train} />
@@ -128,15 +131,15 @@ export default function PociagiPage() {
                                 onClick={() => void trainsQuery.fetchNextPage()}
                                 disabled={trainsQuery.isFetchingNextPage}
                             >
-                                Pokaż więcej
+                                {t.common.showMore}
                             </Button>
                         )}
                     </div>
                 ) : (
                     <EmptyState
                         icon={<Train />}
-                        title="Brak aktywnych pociągów"
-                        description="Nie ma aktualnie pociągów w ruchu."
+                        title={t.trains.noneTitle}
+                        description={t.trains.none}
                     />
                 )}
             </div>

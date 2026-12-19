@@ -5,6 +5,7 @@ import { format } from 'date-fns'
 import Link from 'next/link'
 import { ArrowRight, Clock, MapPin, Search, Train } from 'lucide-react'
 import { api, type ScheduleSearchResult, type StationSuggestion } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Button, Card, EmptyState, Input, Spinner } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
 
@@ -29,6 +30,7 @@ interface StationAutocompleteProps {
 }
 
 function StationAutocomplete({ label, placeholder, value, onSelect }: StationAutocompleteProps) {
+    const { t } = useI18n()
     const [inputValue, setInputValue] = useState(value)
     const [debouncedQ, setDebouncedQ] = useState('')
     const [open, setOpen] = useState(false)
@@ -70,7 +72,7 @@ function StationAutocomplete({ label, placeholder, value, onSelect }: StationAut
             <div className="relative">
                 <Input
                     label={label}
-                    placeholder={placeholder ?? 'Wpisz nazwe stacji...'}
+                    placeholder={placeholder ?? t.search.stationPlaceholder}
                     value={inputValue}
                     onChange={(e) => {
                         setInputValue(e.target.value)
@@ -120,19 +122,21 @@ function StationAutocomplete({ label, placeholder, value, onSelect }: StationAut
 }
 
 function StationBoardLink({ station }: { station: StationSuggestion | null }) {
+    const { t } = useI18n()
     if (!station) return null
     return (
         <Link
             href={`/stations/${station.external_id}`}
             className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-blue-400 hover:text-blue-300"
         >
-            Tablica stacyjna <ArrowRight size={12} aria-hidden="true" />
+            {t.board.title} <ArrowRight size={12} aria-hidden="true" />
             <span className="sr-only">: {station.name}</span>
         </Link>
     )
 }
 
 function ConnectionResultCard({ result }: { result: ScheduleSearchResult }) {
+    const { t } = useI18n()
     const category = result.commercial_category ?? result.carrier.code
     const colorClass = CARRIER_COLORS[category] ?? 'bg-blue-500/20 text-blue-400'
 
@@ -148,7 +152,7 @@ function ConnectionResultCard({ result }: { result: ScheduleSearchResult }) {
                     <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-slate-500">
                         <MapPin size={11} className="flex-none" />
                         <span className="truncate">
-                            {result.carrier.name} · {result.stops_count} przystankow
+                            {result.carrier.name} · {t.common.stops(result.stops_count)}
                         </span>
                     </div>
                 </div>
@@ -173,6 +177,7 @@ function ConnectionResultCard({ result }: { result: ScheduleSearchResult }) {
 }
 
 export default function WyszukajPage() {
+    const { t } = useI18n()
     const [fromStation, setFromStation] = useState<StationSuggestion | null>(null)
     const [toStation, setToStation] = useState<StationSuggestion | null>(null)
     const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'))
@@ -199,19 +204,19 @@ export default function WyszukajPage() {
     }
 
     return (
-        <NavShell title="Wyszukaj połączenie">
+        <NavShell title={t.search.title}>
             <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-6">
                 <div>
-                    <h1 className="text-xl font-bold text-white mb-1">Wyszukaj połączenie</h1>
-                    <p className="text-sm text-slate-500">Znajdź połączenie kolejowe między stacjami</p>
+                    <h1 className="text-xl font-bold text-white mb-1">{t.search.title}</h1>
+                    <p className="text-sm text-slate-500">{t.search.subtitle}</p>
                 </div>
 
                 {/* Search form */}
                 <div className="bg-[#1a1d27] border border-[#2d3148] rounded-xl p-4 space-y-4">
                     <div>
                         <StationAutocomplete
-                            label="Skąd"
-                            placeholder="Stacja odjazdu..."
+                            label={t.search.from}
+                            placeholder={t.search.fromPlaceholder}
                             value={fromStation?.name ?? ''}
                             onSelect={setFromStation}
                         />
@@ -219,8 +224,8 @@ export default function WyszukajPage() {
                     </div>
                     <div>
                         <StationAutocomplete
-                            label="Dokąd"
-                            placeholder="Stacja docelowa..."
+                            label={t.search.to}
+                            placeholder={t.search.toPlaceholder}
                             value={toStation?.name ?? ''}
                             onSelect={setToStation}
                         />
@@ -228,7 +233,7 @@ export default function WyszukajPage() {
                     </div>
                     <div className="flex flex-col gap-1">
                         <label className="text-xs font-medium text-slate-400 uppercase tracking-wide">
-                            Data podróży
+                            {t.search.date}
                         </label>
                         <input
                             type="date"
@@ -249,7 +254,7 @@ export default function WyszukajPage() {
                         ) : (
                             <Search size={16} className="mr-2" />
                         )}
-                        Szukaj połączeń
+                        {t.search.submit}
                     </Button>
                 </div>
 
@@ -262,18 +267,18 @@ export default function WyszukajPage() {
                             </div>
                         ) : scheduleQuery.isError ? (
                             <EmptyState
-                                title="Wystąpił błąd"
-                                description="Nie udało się pobrać wyników. Spróbuj ponownie."
+                                title={t.common.errorTitle}
+                                description={t.search.error}
                                 action={
                                     <Button variant="secondary" onClick={() => scheduleQuery.refetch()}>
-                                        Spróbuj ponownie
+                                        {t.common.retry}
                                     </Button>
                                 }
                             />
                         ) : scheduleQuery.data && scheduleQuery.data.data.length > 0 ? (
                             <div className="space-y-3">
                                 <p className="text-xs text-slate-500">
-                                    Znaleziono {scheduleQuery.data.pagination.total} połączeń
+                                    {t.common.connectionsFound(scheduleQuery.data.pagination.total)}
                                 </p>
                                 {scheduleQuery.data.data.map((result) => (
                                     <ConnectionResultCard key={result.route_id} result={result} />
@@ -282,8 +287,8 @@ export default function WyszukajPage() {
                         ) : (
                             <EmptyState
                                 icon={<Train />}
-                                title="Brak połączeń"
-                                description="Nie znaleziono połączeń dla wybranych stacji i daty."
+                                title={t.search.noneTitle}
+                                description={t.search.none}
                             />
                         )}
                     </div>

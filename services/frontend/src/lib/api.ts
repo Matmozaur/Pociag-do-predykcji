@@ -1,3 +1,5 @@
+import type { Messages } from '@/lib/i18n/lang'
+
 const BASE =
     typeof window !== 'undefined'
         ? (process.env.NEXT_PUBLIC_API_BASE ?? '/bff')
@@ -362,9 +364,9 @@ export const api = {
         }),
 }
 
-export function formatDelay(minutes: number | null | undefined): string {
+export function formatDelay(minutes: number | null | undefined, t: Messages): string {
     if (minutes == null) return '-'
-    if (minutes === 0) return 'Na czas'
+    if (minutes === 0) return t.delay.onTime
     if (minutes > 0) return `+${minutes} min`
     return `${minutes} min`
 }
@@ -377,14 +379,8 @@ export function delayVariant(
     return 'danger'
 }
 
-export function statusLabel(status: string): string {
-    const map: Record<string, string> = {
-        not_started: 'Nie rozpoczęty',
-        in_progress: 'W trasie',
-        completed: 'Zakończony',
-        cancelled: 'Odwołany',
-        partial_cancelled: 'Częściowo odwołany',
-    }
+export function statusLabel(status: string, t: Messages): string {
+    const map: Record<string, string> = t.status
     return map[status] ?? status
 }
 

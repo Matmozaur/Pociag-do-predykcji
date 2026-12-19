@@ -48,5 +48,15 @@ npm start         # next start (prod)
 - Shared components in `src/components/`; UI primitives (`cn`, `Badge`, `Button`, `Card`,
   `Input`, `Spinner`, `EmptyState`) in `src/lib/ui.tsx`; API client and formatting helpers
   (`formatDelay`, `statusLabel`, …) in `src/lib/api.ts`.
-- Maps: `react-leaflet` / `leaflet`, in `*Client.tsx` components (client-only). Classes composed
-  with `clsx` + `tailwind-merge`. Icons from `lucide-react`. Import alias `@/*` → `src/*`.
+- Interface text: never hardcoded. Add it to `src/lib/i18n/pl.ts` and `en.ts` (a missing English key
+  fails the build) and read it with `const { t, lang } = useI18n()`; helpers outside React take `t`
+  as an argument (`formatDelay(minutes, t)`). Texts with values or plurals are functions. The
+  language is in the `lang` cookie, read by the root layout. Api data is not translated.
+- Maps: `react-leaflet` / `leaflet`, client-only, loaded through `MapHomeClient.tsx`:
+  `TrafficMapClient.tsx` (the map and its panes), `MapBackground.tsx` (administrative map and track
+  tiles), `MapMarkers.tsx` (stations, clusters, trains), `TrainPopup.tsx`. Train and station symbols
+  are drawn on one shared canvas by `src/lib/mapSymbols.tsx`, which overrides Leaflet 1.9.4
+  internals: recheck it when upgrading Leaflet. `scripts/build-*.mjs` generate the map
+  data in `public/`, except `poland-border.geojson`.
+- Classes composed with `clsx` + `tailwind-merge`. Icons from `lucide-react`. Import alias `@/*` →
+  `src/*`.

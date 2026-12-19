@@ -6,6 +6,7 @@ import type {
     KeyboardEvent,
     ReactNode,
 } from 'react'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 
 export function cn(...inputs: ClassValue[]) {
     return twMerge(clsx(inputs))
@@ -126,13 +127,14 @@ export function Input({ label, error, className, ...props }: InputProps) {
 }
 
 export function Spinner({ className }: { className?: string }) {
+    const { t } = useI18n()
     return (
         <div
             role="status"
-            aria-label="Ładowanie..."
+            aria-label={t.common.loading}
             className={cn('h-5 w-5 animate-spin rounded-full border-2 border-slate-600 border-t-blue-500', className)}
         >
-            <span className="sr-only">Ładowanie...</span>
+            <span className="sr-only">{t.common.loading}</span>
         </div>
     )
 }

@@ -19,11 +19,16 @@ export function normalizeText(s: string): string {
 const ARROW_SEPARATOR = /^(.+?)\s*(?:->|→|>|–|—)\s*(.+)$/
 const HYPHEN_SEPARATOR = /^(.+?)\s+-\s+(.+)$/
 const DO_SEPARATOR = /^(?:z\s+)?(.+?)\s+do\s+(.+)$/i
+const TO_SEPARATOR = /^(?:from\s+)?(.+?)\s+to\s+(.+)$/i
 
 /** Recognises a "from → to" connection query; null when the query is a plain search. */
 export function parseConnectionQuery(q: string): { from: string; to: string } | null {
     const query = q.replace(/\s+/g, ' ').trim()
-    const match = ARROW_SEPARATOR.exec(query) ?? HYPHEN_SEPARATOR.exec(query) ?? DO_SEPARATOR.exec(query)
+    const match =
+        ARROW_SEPARATOR.exec(query) ??
+        HYPHEN_SEPARATOR.exec(query) ??
+        DO_SEPARATOR.exec(query) ??
+        TO_SEPARATOR.exec(query)
     if (!match) return null
     const from = match[1].trim()
     const to = match[2].trim()
