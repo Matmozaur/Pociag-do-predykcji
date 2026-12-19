@@ -231,8 +231,8 @@ __marimo__/
 .prompt-playground/*
 .claude/worktrees/*
 
-# Local AWS deployment guide
-/docs/aws-deployment-guide.html
+# Local HTML guides and pages in docs
+/docs/**/*.html
 
 # Local result and explanation pages, for analysis only
 /research/*.html
