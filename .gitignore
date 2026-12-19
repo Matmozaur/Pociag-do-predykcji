@@ -233,6 +233,7 @@ __marimo__/
 
 # Local HTML guides and pages in docs
 /docs/**/*.html
+/docs/*.html
 
 # Local result and explanation pages, for analysis only
 /research/*.html
