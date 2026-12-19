@@ -5,6 +5,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 import { ArrowDownLeft, ArrowUpRight, ChevronDown, Clock, MapPinOff, RefreshCw, TrainFront } from 'lucide-react'
 import { DataFreshness } from '@/components/DataFreshness'
 import { ApiError, delayVariant, formatDelay, type StationBoardRow } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
+import type { Messages } from '@/lib/i18n/lang'
 import { useStationBoard } from '@/lib/useStationBoard'
 import { Badge, Button, cn } from '@/lib/ui'
 
@@ -13,13 +15,13 @@ const COUNTDOWN_TICK_MS = 30_000
 
 type SectionKey = 'at_station' | 'arrivals' | 'departures'
 
-const SECTIONS: { key: SectionKey; label: string; empty: string; icon: typeof Clock }[] = [
-    { key: 'at_station', label: 'Na stacji', empty: 'Brak pociągów na stacji', icon: TrainFront },
-    { key: 'arrivals', label: 'Przyjazdy', empty: 'Brak przyjazdów w najbliższych 12 h', icon: ArrowDownLeft },
-    { key: 'departures', label: 'Odjazdy', empty: 'Brak odjazdów w najbliższych 12 h', icon: ArrowUpRight },
+const SECTIONS: { key: SectionKey; icon: typeof Clock }[] = [
+    { key: 'at_station', icon: TrainFront },
+    { key: 'arrivals', icon: ArrowDownLeft },
+    { key: 'departures', icon: ArrowUpRight },
 ]
 
-/** Wall clock that re-renders its consumer every `intervalMs`, for relative "za N min" labels. */
+/** Wall clock that re-renders its consumer every `intervalMs`, for relative "in N min" labels. */
 function useNow(intervalMs: number) {
     const [now, setNow] = useState(() => Date.now())
     useEffect(() => {
@@ -29,30 +31,29 @@ function useNow(intervalMs: number) {
     return now
 }
 
-function countdownLabel(expectedAt: string | undefined, now: number): string | null {
+function countdownLabel(expectedAt: string | undefined, now: number, t: Messages): string | null {
     if (!expectedAt) return null
     const at = new Date(expectedAt).getTime()
     if (Number.isNaN(at)) return null
     const minutes = Math.ceil((at - now) / 60_000)
-    if (minutes <= 0) return 'teraz'
-    if (minutes < 60) return `za ${minutes} min`
-    const hours = Math.floor(minutes / 60)
-    const rest = minutes % 60
-    return rest ? `za ${hours} h ${rest} min` : `za ${hours} h`
+    if (minutes <= 0) return t.board.now
+    if (minutes < 60) return t.board.inMinutes(minutes)
+    return t.board.inHours(Math.floor(minutes / 60), minutes % 60)
 }
 
-function platformLabel(row: StationBoardRow): string | null {
-    if (row.platform && row.track) return `peron ${row.platform}, tor ${row.track}`
-    if (row.platform) return `peron ${row.platform}`
-    if (row.track) return `tor ${row.track}`
+function platformLabel(row: StationBoardRow, t: Messages): string | null {
+    if (row.platform && row.track) return `${t.board.platform(row.platform)}, ${t.board.track(row.track)}`
+    if (row.platform) return t.board.platform(row.platform)
+    if (row.track) return t.board.track(row.track)
     return null
 }
 
 function BoardRow({ row, section, now }: { row: StationBoardRow; section: SectionKey; now: number }) {
+    const { t } = useI18n()
     const delayed = !row.is_cancelled && row.expected_time != null && row.expected_time !== row.planned_time
-    const relation = section === 'arrivals' ? (row.origin ? `z ${row.origin}` : null) : row.destination ? `do ${row.destination}` : null
-    const platform = platformLabel(row)
-    const countdown = row.is_cancelled ? null : countdownLabel(row.expected_at, now)
+    const relation = section === 'arrivals' ? (row.origin ? t.board.from(row.origin) : null) : row.destination ? t.board.to(row.destination) : null
+    const platform = platformLabel(row, t)
+    const countdown = row.is_cancelled ? null : countdownLabel(row.expected_at, now, t)
     const showNumber = row.train_number && !row.train_name.includes(row.train_number)
 
     return (
@@ -68,7 +69,7 @@ function BoardRow({ row, section, now }: { row: StationBoardRow; section: Sectio
                     {delayed ? (
                         <>
                             <span className="block text-sm font-semibold text-amber-300">{row.expected_time}</span>
-                            <span className="block text-[11px] text-slate-500 line-through" aria-label={`planowo ${row.planned_time}`}>{row.planned_time}</span>
+                            <span className="block text-[11px] text-slate-500 line-through" aria-label={t.board.planned(row.planned_time)}>{row.planned_time}</span>
                         </>
                     ) : (
                         <span className={cn('block text-sm font-semibold', row.is_cancelled ? 'text-slate-500 line-through' : 'text-white')}>
@@ -96,9 +97,9 @@ function BoardRow({ row, section, now }: { row: StationBoardRow; section: Sectio
 
                 <span className="flex flex-none flex-col items-end gap-1">
                     {row.is_cancelled ? (
-                        <Badge variant="danger">Odwołany</Badge>
+                        <Badge variant="danger">{t.status.cancelled}</Badge>
                     ) : row.delay_minutes != null ? (
-                        <Badge variant={delayVariant(row.delay_minutes)}>{formatDelay(row.delay_minutes)}</Badge>
+                        <Badge variant={delayVariant(row.delay_minutes)}>{formatDelay(row.delay_minutes, t)}</Badge>
                     ) : null}
                     {countdown && <span className="text-[11px] tabular-nums text-slate-400">{countdown}</span>}
                 </span>
@@ -125,11 +126,12 @@ function SkeletonRows({ count = 4 }: { count?: number }) {
 }
 
 function QueryMessage({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
+    const { t } = useI18n()
     return (
         <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-slate-200" role="alert">
             <p>{children}</p>
             <button onClick={onRetry} className="mt-2 text-xs font-semibold text-red-300 underline underline-offset-4 hover:text-white">
-                Spróbuj ponownie
+                {t.common.retry}
             </button>
         </div>
     )
@@ -145,6 +147,7 @@ interface StationBoardProps {
 }
 
 export function StationBoard({ stationId, variant, headingRef, actions }: StationBoardProps) {
+    const { t } = useI18n()
     const uid = useId()
     const titleId = `${uid}-title`
     const [limitState, setLimitState] = useState({ id: stationId, limit: LIMIT_STEPS[0] as number })
@@ -169,14 +172,14 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
         tabRefs.current[next]?.focus()
     }
 
-    const title = notFound ? 'Nie znaleziono stacji' : (board?.station.name ?? (boardQuery.isError ? `Stacja ${stationId}` : undefined))
+    const title = notFound ? t.board.notFound : (board?.station.name ?? (boardQuery.isError ? t.board.station(stationId) : undefined))
     const city = board?.station.city && board.station.city !== board.station.name ? board.station.city : null
 
     return (
         <section aria-labelledby={titleId} className={cn(isPage && 'space-y-4')}>
             <header className={cn(isPage ? 'rounded-xl border border-[#2d3148] bg-[#1a1d27] p-4' : 'mb-4')}>
                 <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">
-                    <Clock size={14} aria-hidden="true" /> Tablica stacyjna
+                    <Clock size={14} aria-hidden="true" /> {t.board.title}
                 </div>
                 <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -188,7 +191,7 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                         >
                             {title ?? (
                                 <>
-                                    <span className="sr-only">Ładowanie tablicy stacyjnej</span>
+                                    <span className="sr-only">{t.board.loading}</span>
                                     <span aria-hidden="true" className="inline-block h-6 w-48 animate-pulse rounded bg-white/5 align-middle" />
                                 </>
                             )}
@@ -201,8 +204,8 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                             size="sm"
                             onClick={() => void boardQuery.refetch()}
                             disabled={boardQuery.isFetching}
-                            aria-label={boardQuery.isFetching ? 'Odświeżanie tablicy' : 'Odśwież tablicę'}
-                            title={boardQuery.isFetching ? 'Odświeżanie tablicy' : 'Odśwież tablicę'}
+                            aria-label={boardQuery.isFetching ? t.board.refreshing : t.board.refresh}
+                            title={boardQuery.isFetching ? t.board.refreshing : t.board.refresh}
                             className="h-9 w-9 flex-none !px-0"
                         >
                             <RefreshCw size={16} className={boardQuery.isFetching ? 'animate-spin' : ''} />
@@ -216,15 +219,15 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
             {notFound ? (
                 <div className={cn('flex flex-col items-center gap-2 py-10 text-center', isPage && 'rounded-xl border border-[#2d3148] bg-[#1a1d27]')}>
                     <MapPinOff size={28} className="text-slate-500" aria-hidden="true" />
-                    <p className="text-sm text-slate-300">Ta stacja nie istnieje lub nie ma jej w naszych danych.</p>
-                    <Link href="/wyszukaj" className="text-xs font-medium text-blue-300 hover:text-blue-200">Wyszukaj stację</Link>
+                    <p className="text-sm text-slate-300">{t.board.notFoundDescription}</p>
+                    <Link href="/wyszukaj" className="text-xs font-medium text-blue-300 hover:text-blue-200">{t.board.findStation}</Link>
                 </div>
             ) : boardQuery.isError && !board ? (
-                <QueryMessage onRetry={() => void boardQuery.refetch()}>Nie udało się pobrać tablicy stacyjnej.</QueryMessage>
+                <QueryMessage onRetry={() => void boardQuery.refetch()}>{t.board.error}</QueryMessage>
             ) : (
                 <>
-                    <div role="tablist" aria-label="Sekcje tablicy" className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-black/15 p-1 md:hidden">
-                        {SECTIONS.map(({ key, label }, index) => {
+                    <div role="tablist" aria-label={t.board.sectionsLabel} className="mb-3 grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-black/15 p-1 md:hidden">
+                        {SECTIONS.map(({ key }, index) => {
                             const selected = activeTab === key
                             const count = board?.[key].length
                             return (
@@ -242,11 +245,11 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                                     onClick={() => setActiveTab(key)}
                                     onKeyDown={(e) => onTabKeyDown(e, index)}
                                     className={cn(
-                                        'min-h-10 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400',
+                                        'min-h-10 rounded-lg px-0.5 py-1.5 text-xs min-[360px]:px-2 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400',
                                         selected ? 'bg-blue-600/25 text-blue-200' : 'text-slate-400 hover:text-white',
                                     )}
                                 >
-                                    {label}
+                                    {t.board.sections[key].label}
                                     {count != null && <span className="ml-1 tabular-nums text-slate-500">{count}</span>}
                                 </button>
                             )
@@ -254,10 +257,10 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                     </div>
 
                     {boardQuery.isError && board && (
-                        <QueryMessage onRetry={() => void boardQuery.refetch()}>Nie udało się odświeżyć tablicy. Pokazujemy ostatnie dane.</QueryMessage>
+                        <QueryMessage onRetry={() => void boardQuery.refetch()}>{t.board.refreshError}</QueryMessage>
                     )}
 
-                    {SECTIONS.map(({ key, label, empty, icon: Icon }, index) => {
+                    {SECTIONS.map(({ key, icon: Icon }, index) => {
                         const rows = board?.[key] ?? []
                         const headingId = `${uid}-heading-${key}`
                         return (
@@ -274,7 +277,7 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                             >
                                 <h2 id={headingId} className="mb-1 flex items-center gap-2 px-2 text-sm font-semibold text-white max-md:sr-only">
                                     <Icon size={15} className="text-blue-300" aria-hidden="true" />
-                                    {label}
+                                    {t.board.sections[key].label}
                                     {board && <span className="text-xs font-normal tabular-nums text-slate-500">{rows.length}</span>}
                                 </h2>
                                 {boardQuery.isLoading ? (
@@ -287,7 +290,7 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                                     </ul>
                                 ) : (
                                     <p className="flex items-center gap-2 px-2 py-4 text-sm text-slate-400">
-                                        <Icon size={16} className="text-slate-500" aria-hidden="true" /> {empty}
+                                        <Icon size={16} className="text-slate-500" aria-hidden="true" /> {t.board.sections[key].empty}
                                     </p>
                                 )}
                                 {nextLimit && rows.length >= limit && (
@@ -298,7 +301,7 @@ export function StationBoard({ stationId, variant, headingRef, actions }: Statio
                                         className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-blue-300 transition-colors hover:bg-white/5 hover:text-blue-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-60"
                                     >
                                         {loadingMore ? <RefreshCw size={13} className="animate-spin" aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
-                                        {loadingMore ? 'Ładowanie…' : 'Pokaż więcej'}
+                                        {loadingMore ? t.board.loadingMore : t.common.showMore}
                                     </button>
                                 )}
                             </section>

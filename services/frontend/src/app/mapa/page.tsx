@@ -1,6 +1,7 @@
 'use client'
 import dynamic from 'next/dynamic'
 import { NavShell } from '@/components/NavShell'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Spinner } from '@/lib/ui'
 
 const MapHomeClient = dynamic(
@@ -16,8 +17,9 @@ const MapHomeClient = dynamic(
 )
 
 export default function MapaPage() {
+    const { t } = useI18n()
     return (
-        <NavShell title="Mapa sieci">
+        <NavShell title={t.map.pageTitle}>
             {/* Fills <main> (between the mobile header and tab bar), so the page itself never scrolls. */}
             <div className="relative h-full overflow-hidden">
                 <MapHomeClient />

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { format } from 'date-fns'
 import { Route } from 'lucide-react'
 import { api, type ScheduleSearchResult } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Spinner } from '@/lib/ui'
 
 // Same palette as the /wyszukaj result cards.
@@ -25,9 +26,10 @@ function formatDuration(minutes: number): string {
 }
 
 function ConnectionRow({ result }: { result: ScheduleSearchResult }) {
+    const { t } = useI18n()
     const category = result.commercial_category ?? result.carrier.code
     const chipClass = CARRIER_COLORS[category] ?? 'bg-blue-500/20 text-blue-400'
-    const meta = `${result.carrier.name} · ${result.stops_count} przystanków`
+    const meta = `${result.carrier.name} · ${t.common.stops(result.stops_count)}`
 
     return (
         <Link href={`/rozklad/${result.route_id}`} className="group flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
@@ -54,6 +56,7 @@ export interface ConnectionResultsProps {
 }
 
 export function ConnectionResults({ from, to, headingRef }: ConnectionResultsProps) {
+    const { t } = useI18n()
     const uid = useId()
     const titleId = `${uid}-title`
     const dateId = `${uid}-date`
@@ -81,13 +84,13 @@ export function ConnectionResults({ from, to, headingRef }: ConnectionResultsPro
     const toName = endName(to)
 
     const results = scheduleQuery.data?.data ?? []
-    const title = fromName && toName ? `${fromName} → ${toName}` : 'Połączenia'
+    const title = fromName && toName ? `${fromName} → ${toName}` : t.connections.heading
 
     return (
         <section aria-labelledby={titleId}>
             <header className="mb-4">
                 <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-blue-300">
-                    <Route size={14} aria-hidden="true" /> Połączenia
+                    <Route size={14} aria-hidden="true" /> {t.connections.heading}
                 </div>
                 <h2
                     id={titleId}
@@ -99,7 +102,7 @@ export function ConnectionResults({ from, to, headingRef }: ConnectionResultsPro
                 </h2>
                 <div className="mt-3 flex items-center gap-2">
                     <label htmlFor={dateId} className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                        Data
+                        {t.connections.date}
                     </label>
                     <input
                         id={dateId}
@@ -113,25 +116,25 @@ export function ConnectionResults({ from, to, headingRef }: ConnectionResultsPro
             </header>
 
             {date.length === 0 ? (
-                <p className="py-4 text-sm text-slate-400">Wybierz datę podróży.</p>
+                <p className="py-4 text-sm text-slate-400">{t.connections.pickDate}</p>
             ) : scheduleQuery.isLoading ? (
                 <div className="flex justify-center py-8">
                     <Spinner />
                 </div>
             ) : scheduleQuery.isError ? (
                 <div className="rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-sm text-slate-200" role="alert">
-                    <p>Nie udało się pobrać połączeń.</p>
+                    <p>{t.connections.error}</p>
                     <button
                         onClick={() => void scheduleQuery.refetch()}
                         className="mt-2 text-xs font-semibold text-red-300 underline underline-offset-4 hover:text-white"
                     >
-                        Spróbuj ponownie
+                        {t.common.retry}
                     </button>
                 </div>
             ) : results.length > 0 ? (
                 <div>
                     <p className="mb-2 text-xs text-slate-500">
-                        Znaleziono {scheduleQuery.data?.pagination.total ?? results.length} połączeń
+                        {t.common.connectionsFound(scheduleQuery.data?.pagination.total ?? results.length)}
                     </p>
                     <div>
                         {results.map((result) => (
@@ -141,7 +144,7 @@ export function ConnectionResults({ from, to, headingRef }: ConnectionResultsPro
                 </div>
             ) : (
                 <div className="flex items-center gap-2 py-4 text-sm text-slate-400">
-                    <Route size={17} className="text-slate-500" aria-hidden="true" /> Brak połączeń dla wybranych stacji i daty.
+                    <Route size={17} className="text-slate-500" aria-hidden="true" /> {t.connections.none}
                 </div>
             )}
         </section>

@@ -209,8 +209,12 @@ during the run. Weather forecasts are stored from `004_weather_daily` on.
 
 - **Rendering** — every route page is a client component (the root layout and the `/` →
   `/mapa` server `redirect()` are the only server components); data is fetched in the browser
-  with TanStack Query (default `staleTime` 30 s, `retry` 1). The Next server only serves the
-  bundle, redirects and rewrites `/bff/*`; there is no SSR data fetching or server cache.
+  with TanStack Query (default `staleTime` 30 s, `retry` 1). The Next server renders the page shell
+  per request (the root layout reads the language cookie), redirects and rewrites `/bff/*`; there is
+  no SSR data fetching or server cache.
+- **Languages** — Polish (default) and English, from typed dictionaries in `src/lib/i18n`; the choice
+  is in the `lang` cookie. URLs are the same in both, and api data (station and train names,
+  disruption messages) is shown as it comes.
 - **Request path** — browser → `/bff/*` on the frontend origin → Next rewrite → `API_URL`
   (default `http://localhost:8080`). Next fixes rewrites at build time (`routes-manifest.json`):
   the Dockerfile builds with `http://api:8080`, so the runtime `API_URL` in compose has no
@@ -227,9 +231,11 @@ during the run. Weather forecasts are stored from `004_weather_daily` on.
 | `/stations/[id]` | `stations/{id}/board` | poll 60 s |
 
 - **Map** — react-leaflet, no base map: Poland fill from `public/poland-border.geojson`,
-  OpenRailwayMap track tiles (CC-BY-SA), an outside-Poland mask, then stations and trains on a
-  canvas. Stations merge into count bubbles (`supercluster`, client-side) that split as you zoom
-  in, up to zoom 13. Train positions are re-interpolated in the browser every 5 s between polls.
+  voivodeship borders and names from `public/voivodeships.geojson` (OpenStreetMap, ODbL), city
+  names from `public/geo-background.geojson` (Natural Earth), dimmed OpenRailwayMap track tiles
+  (CC-BY-SA), an outside-Poland mask, then station and train symbols on one canvas. Stations merge
+  into count bubbles (`supercluster`, client-side) that split as you zoom in, up to zoom 13. Train
+  positions are re-interpolated in the browser every 5 s between polls.
 - **Freshness** — the UI flags data older than 20 min (`operations_last_updated` / `data_as_of`).
 
 ## Runtime (Docker Compose)

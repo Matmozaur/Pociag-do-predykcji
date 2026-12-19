@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import Link from 'next/link'
 import { ChevronRight, MapPin, Search } from 'lucide-react'
 import { api, type MapStation } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Badge, Button, Card, EmptyState, Input, Spinner } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
 
@@ -55,6 +56,7 @@ function StationRow({ station }: { station: MapStation }) {
 }
 
 export default function StacjePage() {
+    const { t } = useI18n()
     const [query, setQuery] = useState('')
     const [visible, setVisible] = useState(PAGE_SIZE)
     const deferredQuery = useDeferredValue(query)
@@ -80,11 +82,11 @@ export default function StacjePage() {
     const shown = filtered.slice(0, visible)
 
     return (
-        <NavShell title="Stacje">
+        <NavShell title={t.stations.title}>
             <div className="mx-auto max-w-2xl space-y-4 p-4 md:p-6">
                 <div>
-                    <h1 className="text-xl font-bold text-white">Stacje</h1>
-                    <p className="mt-0.5 text-sm text-slate-500">Lista stacji kolejowych, od najbardziej ruchliwych</p>
+                    <h1 className="text-xl font-bold text-white">{t.stations.title}</h1>
+                    <p className="mt-0.5 text-sm text-slate-500">{t.stations.subtitle}</p>
                 </div>
 
                 <div className="relative">
@@ -95,8 +97,8 @@ export default function StacjePage() {
                     />
                     <Input
                         type="search"
-                        aria-label="Filtruj stacje po nazwie lub mieście"
-                        placeholder="Szukaj po nazwie lub mieście…"
+                        aria-label={t.stations.filterLabel}
+                        placeholder={t.stations.placeholder}
                         value={query}
                         onChange={(e) => {
                             setQuery(e.target.value)
@@ -112,32 +114,32 @@ export default function StacjePage() {
                     </div>
                 ) : stationsQuery.isError ? (
                     <EmptyState
-                        title="Wystąpił błąd"
-                        description="Nie udało się pobrać listy stacji."
+                        title={t.common.errorTitle}
+                        description={t.stations.error}
                         action={
                             <Button variant="secondary" onClick={() => stationsQuery.refetch()}>
-                                Spróbuj ponownie
+                                {t.common.retry}
                             </Button>
                         }
                     />
                 ) : sorted.length === 0 ? (
                     <EmptyState
                         icon={<MapPin />}
-                        title="Brak stacji"
-                        description="Nie znaleziono żadnych stacji w bazie danych."
+                        title={t.stations.noneTitle}
+                        description={t.stations.none}
                     />
                 ) : filtered.length === 0 ? (
                     <EmptyState
                         icon={<Search />}
-                        title="Brak wyników"
-                        description={`Żadna stacja nie pasuje do frazy „${deferredQuery.trim()}”.`}
+                        title={t.stations.noMatchTitle}
+                        description={t.stations.noMatch(deferredQuery.trim())}
                     />
                 ) : (
                     <>
                         <p className="text-xs text-slate-500" aria-live="polite">
                             {filtered.length === sorted.length
-                                ? `${sorted.length} stacji`
-                                : `${filtered.length} z ${sorted.length} stacji`}
+                                ? t.stations.count(sorted.length)
+                                : t.stations.countFiltered(filtered.length, sorted.length)}
                         </p>
                         <ul className="space-y-2">
                             {shown.map(({ station }) => (
@@ -147,7 +149,7 @@ export default function StacjePage() {
                         {filtered.length > shown.length && (
                             <div className="flex justify-center pt-2">
                                 <Button variant="secondary" onClick={() => setVisible((v) => v + PAGE_SIZE)}>
-                                    Pokaż więcej ({filtered.length - shown.length} pozostało)
+                                    {t.stations.showMore(filtered.length - shown.length)}
                                 </Button>
                             </div>
                         )}

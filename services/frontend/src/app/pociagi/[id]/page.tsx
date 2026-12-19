@@ -11,10 +11,12 @@ import {
     statusVariant,
     type TrainStopView,
 } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Badge, Button, EmptyState, Spinner, cn } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
 
 function StopTimeline({ stops }: { stops: TrainStopView[] }) {
+    const { t } = useI18n()
     return (
         <ol className="relative">
             {stops.map((stop, idx) => {
@@ -46,14 +48,14 @@ function StopTimeline({ stops }: { stops: TrainStopView[] }) {
                                     </Link>
                                 </p>
                                 {!stop.is_cancelled && (
-                                    <Badge variant={delayVariant(delay)}>{formatDelay(delay)}</Badge>
+                                    <Badge variant={delayVariant(delay)}>{formatDelay(delay, t)}</Badge>
                                 )}
                             </div>
 
                             <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-slate-500">
                                 {stop.planned_arrival && (
                                     <div>
-                                        <span className="text-slate-600">Przyj: </span>
+                                        <span className="text-slate-600">{t.train.arrival}</span>
                                         <span className={stop.actual_arrival ? 'text-slate-400' : ''}>{stop.planned_arrival}</span>
                                         {stop.actual_arrival && stop.actual_arrival !== stop.planned_arrival && (
                                             <span className="ml-1 text-amber-400">{stop.actual_arrival}</span>
@@ -62,7 +64,7 @@ function StopTimeline({ stops }: { stops: TrainStopView[] }) {
                                 )}
                                 {stop.planned_departure && (
                                     <div>
-                                        <span className="text-slate-600">Odj: </span>
+                                        <span className="text-slate-600">{t.train.departure}</span>
                                         <span className={stop.actual_departure ? 'text-slate-400' : ''}>{stop.planned_departure}</span>
                                         {stop.actual_departure && stop.actual_departure !== stop.planned_departure && (
                                             <span className="ml-1 text-amber-400">{stop.actual_departure}</span>
@@ -79,6 +81,7 @@ function StopTimeline({ stops }: { stops: TrainStopView[] }) {
 }
 
 export default function TrainDetailPage() {
+    const { t } = useI18n()
     const { id } = useParams<{ id: string }>()
     const operationId = id && /^\d+$/.test(id) ? parseInt(id, 10) : null
     const trainQuery = useQuery({
@@ -90,7 +93,7 @@ export default function TrainDetailPage() {
     })
 
     return (
-        <NavShell title={trainQuery.data?.train_name ?? 'Szczegóły pociągu'} showBack>
+        <NavShell title={trainQuery.data?.train_name ?? t.train.title} showBack>
             <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
                 <Link
                     href="/pociagi"
@@ -98,7 +101,7 @@ export default function TrainDetailPage() {
                     className="hidden items-center gap-1 text-sm text-slate-500 transition-colors hover:text-white md:inline-flex"
                 >
                     <ArrowLeft size={14} />
-                    Powrót do listy
+                    {t.train.back}
                 </Link>
 
                 {trainQuery.isLoading ? (
@@ -107,11 +110,11 @@ export default function TrainDetailPage() {
                     </div>
                 ) : trainQuery.isError ? (
                     <EmptyState
-                        title="Wystąpił błąd"
-                        description="Nie udało się pobrać danych pociągu."
+                        title={t.common.errorTitle}
+                        description={t.train.error}
                         action={
                             <Button variant="secondary" onClick={() => trainQuery.refetch()}>
-                                Spróbuj ponownie
+                                {t.common.retry}
                             </Button>
                         }
                     />
@@ -125,16 +128,16 @@ export default function TrainDetailPage() {
                                         <p className="text-xs text-slate-500 mt-0.5">{trainQuery.data.carrier.name}</p>
                                     )}
                                     <p className="text-xs text-slate-600 mt-0.5">
-                                        Data kursowania: {trainQuery.data.operating_date}
+                                        {t.train.operatingDate(trainQuery.data.operating_date)}
                                     </p>
                                 </div>
-                                <Badge variant={statusVariant(trainQuery.data.status)}>{statusLabel(trainQuery.data.status)}</Badge>
+                                <Badge variant={statusVariant(trainQuery.data.status)}>{statusLabel(trainQuery.data.status, t)}</Badge>
                             </div>
                         </div>
 
                         <div>
                             <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide mb-4">
-                                Przebieg trasy
+                                {t.train.route}
                             </h2>
                             <StopTimeline stops={trainQuery.data.stops} />
                         </div>

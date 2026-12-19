@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 import { useQuery } from '@tanstack/react-query'
 import { MapPin, Route, Search, TrainFront, X } from 'lucide-react'
 import { api, delayVariant, formatDelay, type StationSuggestion, type TrainMapPoint } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { matchTrains, parseConnectionQuery, resolveConnectionEnd, type ConnectionEnd } from '@/lib/mapSearch'
 import { Badge, Spinner, cn } from '@/lib/ui'
 
@@ -24,13 +25,10 @@ type SearchOption =
     | { kind: 'station'; key: string; label: string; station: StationSuggestion }
     | { kind: 'train'; key: string; label: string; train: TrainMapPoint }
 
-const GROUPS: { kind: SearchOption['kind']; label: string }[] = [
-    { kind: 'connection', label: 'Połączenie' },
-    { kind: 'station', label: 'Stacje' },
-    { kind: 'train', label: 'Pociągi' },
-]
+const GROUPS: SearchOption['kind'][] = ['connection', 'station', 'train']
 
 export function MapSearchBar({ onSelectStation, onSelectTrain, onSelectConnection, className }: MapSearchBarProps) {
+    const { t } = useI18n()
     const [inputValue, setInputValue] = useState('')
     const [debouncedQ, setDebouncedQ] = useState('')
     const [open, setOpen] = useState(false)
@@ -199,14 +197,14 @@ export function MapSearchBar({ onSelectStation, onSelectTrain, onSelectConnectio
                     ref={inputRef}
                     type="text"
                     role="combobox"
-                    aria-label="Szukaj stacji, pociągu lub połączenia"
+                    aria-label={t.mapSearch.label}
                     aria-expanded={showDropdown}
                     aria-controls={listboxId}
                     aria-autocomplete="list"
                     aria-activedescendant={activeOptionId}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="Stacja, pociąg lub A - B"
+                    placeholder={t.mapSearch.placeholder}
                     value={inputValue}
                     onChange={(e) => {
                         setInputValue(e.target.value)
@@ -224,7 +222,7 @@ export function MapSearchBar({ onSelectStation, onSelectTrain, onSelectConnectio
                         <button
                             type="button"
                             onClick={clear}
-                            aria-label="Wyczyść wyszukiwanie"
+                            aria-label={t.mapSearch.clear}
                             className="flex h-9 w-9 items-center justify-center rounded-md text-slate-400 md:h-7 md:w-7 transition-colors hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
                         >
                             <X size={15} aria-hidden="true" />
@@ -241,23 +239,23 @@ export function MapSearchBar({ onSelectStation, onSelectTrain, onSelectConnectio
             >
                 <div role="status" aria-live="polite">
                     {showDropdown && stationError && (
-                        <p className="px-2.5 py-2 text-xs text-red-300">Nie udało się wyszukać stacji.</p>
+                        <p className="px-2.5 py-2 text-xs text-red-300">{t.mapSearch.error}</p>
                     )}
                     {showDropdown && !options.length && !isPending && !isFetching && !stationError && (
-                        <p className="px-2.5 py-2 text-sm text-slate-400">Brak wyników dla „{debouncedQ}”.</p>
+                        <p className="px-2.5 py-2 text-sm text-slate-400">{t.mapSearch.noResults(debouncedQ)}</p>
                     )}
                     {showDropdown && !options.length && (isPending || isFetching) && (
-                        <p className="px-2.5 py-2 text-sm text-slate-500">Szukam…</p>
+                        <p className="px-2.5 py-2 text-sm text-slate-500">{t.mapSearch.searching}</p>
                     )}
                 </div>
-                <div id={listboxId} role="listbox" aria-label="Wyniki wyszukiwania">
-                    {showDropdown && GROUPS.map((group) => {
-                        const groupOptions = options.filter((option) => option.kind === group.kind)
+                <div id={listboxId} role="listbox" aria-label={t.mapSearch.results}>
+                    {showDropdown && GROUPS.map((kind) => {
+                        const groupOptions = options.filter((option) => option.kind === kind)
                         if (!groupOptions.length) return null
                         return (
-                            <div key={group.kind} role="group" aria-labelledby={`${baseId}-group-${group.kind}`} className="py-1">
-                                <div id={`${baseId}-group-${group.kind}`} role="presentation" className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                                    {group.label}
+                            <div key={kind} role="group" aria-labelledby={`${baseId}-group-${kind}`} className="py-1">
+                                <div id={`${baseId}-group-${kind}`} role="presentation" className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                                    {t.mapSearch.groups[kind]}
                                 </div>
                                 {groupOptions.map((option) => {
                                     optionIndex += 1
@@ -291,12 +289,13 @@ export function MapSearchBar({ onSelectStation, onSelectTrain, onSelectConnectio
 }
 
 function OptionContent({ option }: { option: SearchOption }) {
+    const { t } = useI18n()
     if (option.kind === 'connection') {
         return (
             <>
                 <Route size={15} className="flex-none text-blue-300" aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate">
-                    <span className="text-slate-400">Połączenie: </span>
+                    <span className="text-slate-400">{t.mapSearch.groups.connection}: </span>
                     <span className="font-medium">{option.label}</span>
                 </span>
             </>
@@ -332,7 +331,7 @@ function OptionContent({ option }: { option: SearchOption }) {
             </span>
             {train.delay_minutes != null && (
                 <Badge variant={delayVariant(train.delay_minutes)} className="flex-none tabular-nums">
-                    {formatDelay(train.delay_minutes)}
+                    {formatDelay(train.delay_minutes, t)}
                 </Badge>
             )}
         </>

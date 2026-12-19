@@ -2,14 +2,9 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, Calendar, CheckCircle2 } from 'lucide-react'
 import { api, type DisruptionSummaryView } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Badge, Button, Card, EmptyState, Spinner } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
-
-const severityLabel: Record<DisruptionSummaryView['severity'], string> = {
-    low: 'Niski',
-    medium: 'Sredni',
-    high: 'Wysoki',
-}
 
 const severityVariant: Record<DisruptionSummaryView['severity'], 'success' | 'warning' | 'danger'> = {
     low: 'success',
@@ -18,6 +13,7 @@ const severityVariant: Record<DisruptionSummaryView['severity'], 'success' | 'wa
 }
 
 function DisruptionCard({ disruption }: { disruption: DisruptionSummaryView }) {
+    const { t } = useI18n()
     return (
         <Card className="flex flex-col gap-3">
             <div className="flex items-start justify-between gap-2">
@@ -33,7 +29,7 @@ function DisruptionCard({ disruption }: { disruption: DisruptionSummaryView }) {
                         }
                     />
                 </div>
-                <Badge variant={severityVariant[disruption.severity]}>{severityLabel[disruption.severity]}</Badge>
+                <Badge variant={severityVariant[disruption.severity]}>{t.disruptions.severity[disruption.severity]}</Badge>
             </div>
 
             {(disruption.start_station || disruption.end_station) && (
@@ -56,13 +52,14 @@ function DisruptionCard({ disruption }: { disruption: DisruptionSummaryView }) {
                         </span>
                     </div>
                 )}
-                <span>{disruption.affected_routes_count} tras dotyczy</span>
+                <span>{t.disruptions.affectedRoutes(disruption.affected_routes_count)}</span>
             </div>
         </Card>
     )
 }
 
 export default function UtrudnieniaPage() {
+    const { t } = useI18n()
     const disruptionsQuery = useQuery({
         queryKey: ['disruptions'],
         queryFn: () => api.listDisruptions(),
@@ -70,11 +67,11 @@ export default function UtrudnieniaPage() {
     })
 
     return (
-        <NavShell title="Utrudnienia">
+        <NavShell title={t.disruptions.navTitle}>
             <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
                 <div>
-                    <h1 className="text-xl font-bold text-white">Utrudnienia w ruchu</h1>
-                    <p className="text-sm text-slate-500 mt-0.5">Aktywne zakłócenia na sieci kolejowej</p>
+                    <h1 className="text-xl font-bold text-white">{t.disruptions.title}</h1>
+                    <p className="text-sm text-slate-500 mt-0.5">{t.disruptions.subtitle}</p>
                 </div>
 
                 {disruptionsQuery.isLoading ? (
@@ -83,11 +80,11 @@ export default function UtrudnieniaPage() {
                     </div>
                 ) : disruptionsQuery.isError ? (
                     <EmptyState
-                        title="Wystąpił błąd"
-                        description="Nie udało się pobrać informacji o utrudnieniach."
+                        title={t.common.errorTitle}
+                        description={t.disruptions.error}
                         action={
                             <Button variant="secondary" onClick={() => disruptionsQuery.refetch()}>
-                                Spróbuj ponownie
+                                {t.common.retry}
                             </Button>
                         }
                     />
@@ -100,8 +97,8 @@ export default function UtrudnieniaPage() {
                 ) : (
                     <EmptyState
                         icon={<CheckCircle2 className="text-green-500" />}
-                        title="Brak aktywnych utrudnień"
-                        description="Sieć kolejowa działa bez zakłóceń."
+                        title={t.disruptions.noneTitle}
+                        description={t.disruptions.none}
                     />
                 )}
             </div>

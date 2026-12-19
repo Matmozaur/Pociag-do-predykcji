@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Clock, Calendar, ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 import { api } from '@/lib/api'
+import { useI18n } from '@/lib/i18n/I18nProvider'
 import { Button, EmptyState, Spinner } from '@/lib/ui'
 import { NavShell } from '@/components/NavShell'
 import { DelayPredictionCard } from '@/components/DelayPredictionCard'
@@ -16,6 +17,7 @@ const CARRIER_COLORS: Record<string, string> = {
 }
 
 export default function RozkladDetailPage() {
+    const { t } = useI18n()
     const { id } = useParams<{ id: string }>()
     const routeId = id && /^\d+$/.test(id) ? parseInt(id, 10) : null
     const scheduleQuery = useQuery({
@@ -29,7 +31,7 @@ export default function RozkladDetailPage() {
     const colorClass = CARRIER_COLORS[category] ?? 'bg-blue-500/20 text-blue-400'
 
     return (
-        <NavShell title={scheduleQuery.data?.train_name ?? 'Rozkład jazdy'} showBack>
+        <NavShell title={scheduleQuery.data?.train_name ?? t.schedule.title} showBack>
             <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-4">
                 <Link
                     href="/wyszukaj"
@@ -37,7 +39,7 @@ export default function RozkladDetailPage() {
                     className="hidden items-center gap-1 text-sm text-slate-500 transition-colors hover:text-white md:inline-flex"
                 >
                     <ArrowLeft size={14} />
-                    Powrót do wyszukiwania
+                    {t.schedule.back}
                 </Link>
 
                 {scheduleQuery.isLoading ? (
@@ -46,11 +48,11 @@ export default function RozkladDetailPage() {
                     </div>
                 ) : scheduleQuery.isError ? (
                     <EmptyState
-                        title="Wystąpił błąd"
-                        description="Nie udało się załadować rozkładu jazdy."
+                        title={t.common.errorTitle}
+                        description={t.schedule.error}
                         action={
                             <Button variant="secondary" onClick={() => scheduleQuery.refetch()}>
-                                Spróbuj ponownie
+                                {t.common.retry}
                             </Button>
                         }
                     />
@@ -72,7 +74,7 @@ export default function RozkladDetailPage() {
                                 <div className="flex items-center gap-1 text-xs text-slate-500">
                                     <Clock size={12} />
                                     <span>
-                                        Czas przejazdu:{' '}
+                                        {t.schedule.duration}{' '}
                                         {Math.floor(scheduleQuery.data.total_duration_minutes / 60)}h{' '}
                                         {scheduleQuery.data.total_duration_minutes % 60 > 0
                                             ? `${scheduleQuery.data.total_duration_minutes % 60} min`
@@ -82,16 +84,16 @@ export default function RozkladDetailPage() {
                             )}
 
                             {scheduleQuery.data.national_number && (
-                                <p className="text-xs text-slate-500">Nr pociągu: {scheduleQuery.data.national_number}</p>
+                                <p className="text-xs text-slate-500">{t.schedule.trainNumber(scheduleQuery.data.national_number)}</p>
                             )}
 
                             {scheduleQuery.data.operating_dates.length > 0 && (
                                 <div className="flex items-start gap-1 text-xs text-slate-500">
                                     <Calendar size={12} className="mt-0.5 flex-shrink-0" />
                                     <div>
-                                        <span>Kursuje: {scheduleQuery.data.operating_dates.slice(0, 5).join(', ')}</span>
+                                        <span>{t.schedule.runsOn(scheduleQuery.data.operating_dates.slice(0, 5).join(', '))}</span>
                                         {scheduleQuery.data.operating_dates.length > 5 && (
-                                            <span> i {scheduleQuery.data.operating_dates.length - 5} więcej dni...</span>
+                                            <span> {t.schedule.moreDays(scheduleQuery.data.operating_dates.length - 5)}</span>
                                         )}
                                     </div>
                                 </div>
@@ -103,7 +105,7 @@ export default function RozkladDetailPage() {
                         {/* Stops list */}
                         <div>
                             <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide mb-3">
-                                Stacje · {scheduleQuery.data.stops.length} przystanków
+                                {t.schedule.stops(scheduleQuery.data.stops.length)}
                             </h2>
                             <div className="relative">
                                 {scheduleQuery.data.stops.map((stop, idx) => {
@@ -130,9 +132,9 @@ export default function RozkladDetailPage() {
                                                     {stop.station_name}
                                                 </p>
                                                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500">
-                                                    {stop.arrival_time && <span>Przyjazd: {stop.arrival_time}</span>}
-                                                    {stop.departure_time && <span>Odjazd: {stop.departure_time}</span>}
-                                                    {stop.platform && <span>Peron: {stop.platform}</span>}
+                                                    {stop.arrival_time && <span>{t.schedule.arrival(stop.arrival_time)}</span>}
+                                                    {stop.departure_time && <span>{t.schedule.departure(stop.departure_time)}</span>}
+                                                    {stop.platform && <span>{t.schedule.platform(stop.platform)}</span>}
                                                 </div>
                                             </div>
                                         </div>
